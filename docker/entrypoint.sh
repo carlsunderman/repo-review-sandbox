@@ -16,9 +16,10 @@ cd /repo
 
 set -- --print "$(cat /question.txt)" \
        --tools read,grep,find,ls \
-       --no-mcp --offline
+       --no-mcp --offline --no-context-files
 if [ -n "${REVIEW_MODEL:-}" ]; then
   set -- "$@" --model "$REVIEW_MODEL"
 fi
 
-pi "$@" > /out/report.md 2>/out/stderr.log
+# exec so pi is PID 1 and receives SIGTERM from `docker stop`/timeouts.
+exec pi "$@" > /out/report.md 2>/out/stderr.log

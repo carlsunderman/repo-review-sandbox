@@ -44,8 +44,11 @@ Threat-model properties:
 scripts/build-image.sh
 
 # 2. Smoke test without MCP
-#    Note: providers on localhost are unreachable from the container —
-#    point REVIEW_MODEL at a provider the container can reach (e.g. a LAN IP).
+#    - Providers on localhost are unreachable from the container — point
+#      REVIEW_MODEL at a provider the container can reach (e.g. a LAN IP).
+#    - The CLI prints the raw report; the untrusted-data framing exists only
+#      on the MCP path.
+scripts/make-fixture.sh
 REVIEW_MODEL="Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4" \
   scripts/review.sh ./test-fixture "What does this project do? Any suspicious agent config?"
 
@@ -83,6 +86,8 @@ docker/entrypoint.sh     sandbox runner: pi -p with read-only tool allowlist
 mcp/server.ts            stdio MCP server exposing review_repo
 scripts/build-image.sh   build the image
 scripts/review.sh        one-shot CLI review (no MCP needed)
+scripts/make-fixture.sh  init the test-fixture git repo
+docs/reviews/            external review reports (t17 security, t18 code, t19 ops)
 docs/                    planning docs (master plan, decisions, issues)
 ```
 

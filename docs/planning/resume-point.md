@@ -6,8 +6,18 @@
 
 ## Next
 1. Register in `~/.pi/agent/mcp.json` (additive edit to live config — confirm
-   with user) and run one review through the MCP path.
-2. Phase 2: egress-proxy network (see [[master-plan]] M2).
+   with user). MCP path itself is now e2e-tested (`node mcp/test-e2e.mjs`).
+2. Phase 2: egress-proxy network + reviewer-only models.json
+   (see [[master-plan]] M2, review follow-ups in [[phase-1-todo]]).
+
+## Review round 2026-12-15
+- Three herdr agents reviewed (docs/reviews/): t17 hostile-security, t18
+  code-correctness, t19 ops-verification.
+- Critical fixes applied: MCP `chmod` on never-created outDir (path was dead
+  code); poisoned `AGENTS.md` was loading as reviewer context
+  (`--no-context-files`); timeout no longer leaves wedged containers; clone
+  hardened (`--`, no submodules, no cred prompts); report markers sanitized;
+  container caps dropped + explicit uid; pi pinned @1.10.0 in image.
 
 ## System Health
 - GREEN 2026-12-14: image builds (36s); poisoned-fixture smoke test passed —

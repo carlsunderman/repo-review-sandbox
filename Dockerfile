@@ -6,7 +6,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git ripgrep ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g @earendil-works/pi-coding-agent
+# Pin the reviewer's own supply chain (defender tooling is inside the trust
+# boundary). Bump deliberately and rebuild on a schedule.
+RUN npm install -g @earendil-works/pi-coding-agent@1.10.0
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
