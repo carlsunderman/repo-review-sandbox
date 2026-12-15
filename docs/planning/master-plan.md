@@ -21,8 +21,10 @@
   "Suspicious agent-config findings" and never executed.
 
 ### M2 — Egress hardening (Phase 2)
+- ~~Reviewer-only models.json~~ Done 2026-12-15 (D-04: single-provider config,
+  env-file key, `/repo` read guard).
 - Dedicated Docker network with an egress proxy allowlisting ONLY the LLM
-  proxy host:port; `REVIEW_NETWORK` default flips to it.
+  endpoint host:port; `REVIEW_NETWORK` default flips to it.
 - Verify: review still works; `curl` from inside container to a non-allowlisted
   host fails (manual check).
 

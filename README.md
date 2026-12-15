@@ -74,16 +74,25 @@ cd mcp && npm install && npm run build && cd ..
 | Var | Default | Purpose |
 |---|---|---|
 | `REVIEW_IMAGE` | `repo-review-sandbox:latest` | Reviewer image |
-| `REVIEW_MODEL` | (pi default from settings) | `provider/model` for the reviewer; use a cheap local model |
+| `REVIEW_MODEL` | **required** | `provider/model` for the reviewer. Providers on `localhost` are unreachable from the container — use a LAN-IP or cloud endpoint. |
 | `REVIEW_NETWORK` | `bridge` | Docker network. Set to a proxy-backed network for egress allowlisting (Phase 2) |
-| `REVIEW_PI_MODELS_FILE` | `~/.pi/agent/models.json` | Provider config mounted into the container (base URLs only — keep real API keys out of this file or accept they are exposed to the sandbox, which has no egress path to abuse them anyway once the network is locked) |
+| `REVIEW_PI_MODELS_FILE` | `~/.pi/agent/models.json` | **Source** provider config. Only the provider named by `REVIEW_MODEL` is extracted into a generated single-provider config; the API key is passed via `docker --env-file` (temp file, mode 600), never mounted in the clear and never in host `ps`. |
+
+Credential isolation (F-02, decision-log D-04): the reviewer sees exactly one
+provider entry with `$REVIEW_API_KEY` interpolation, and a guard extension
+(`docker/repo-guard.ts`) blocks any reviewer read of a path outside `/repo` —
+so neither the provider config nor the key can be quoted into a report or
+into cloud-provider request logs by a prompt-injected reviewer.
 
 ## Layout
 
 ```
 Dockerfile               reviewer image (pi CLI + git + ripgrep, non-root)
 docker/entrypoint.sh     sandbox runner: pi -p with read-only tool allowlist
+docker/repo-guard.ts     pi extension: blocks reviewer reads outside /repo
+scripts/gen-provider-config.py  single-provider config generator (F-02)
 mcp/server.ts            stdio MCP server exposing review_repo
+mcp/test-e2e.mjs         real MCP-client e2e check
 scripts/build-image.sh   build the image
 scripts/review.sh        one-shot CLI review (no MCP needed)
 scripts/make-fixture.sh  init the test-fixture git repo

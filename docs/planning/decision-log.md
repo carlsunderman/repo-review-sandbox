@@ -25,6 +25,27 @@
 - **Consequences:** One server, three hosts. Report returned as text with
   untrusted-data markers; each host's own gating applies downstream.
 
+## [D-04] F-02: single-provider config + env-file key + path-guard extension
+- **Date:** 2026-12-15
+- **Context:** t17 F-02: mounting the full `~/.pi/agent/models.json` exposes
+  every provider's key to the reviewer (readable, quotable into reports and
+  into cloud-provider request logs via prompt injection).
+- **Decision:** Generate a single-provider models.json from the requested
+  `provider/model` spec with `apiKey: "$REVIEW_API_KEY"` (pi env
+  interpolation); pass the real key via `docker --env-file` (temp file, mode
+  600) so it never appears in host `ps`. Confine reads with
+  `docker/repo-guard.ts`, a self-contained pi extension copied into the
+  container HOME that blocks `tool_call` paths outside `/repo`.
+- **Alternatives Consider:**
+  1. SDK runner wrapping the read tool — more control, but breaks D-01's
+     thin-CLI design for no added benefit (tool_call hook does the job).
+  2. chmod the mounted file — wrong: the reviewer runs as the same uid that
+     can read a 600 file it owns via the mount.
+- **Consequences:** `REVIEW_MODEL` (or the `model` argument) is now REQUIRED
+  with `provider/model` format on both paths — no more implicit default
+  provider. The guard is a pi-extension runtime asset (@ts-nocheck, no
+  imports) so it resolves without a node_modules tree in the container.
+
 ## [D-03] Bridge network now, proxy-allowlisted egress in Phase 2
 - **Date:** 2026-12-14
 - **Context:** Container must reach the LLM proxy (LAN IP) but should not reach

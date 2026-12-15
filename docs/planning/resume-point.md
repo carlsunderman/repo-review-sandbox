@@ -6,9 +6,15 @@
 
 ## Next
 1. Register in `~/.pi/agent/mcp.json` (additive edit to live config — confirm
-   with user). MCP path itself is now e2e-tested (`node mcp/test-e2e.mjs`).
-2. Phase 2: egress-proxy network + reviewer-only models.json
-   (see [[master-plan]] M2, review follow-ups in [[phase-1-todo]]).
+   with user) WITH env `REVIEW_MODEL=Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4`
+   (now required — single-provider config, D-04).
+2. Phase 2: egress-proxy network (see [[master-plan]] M2).
+
+## F-02 + path scoping 2026-12-15
+- Single-provider models.json generated per call; key via `--env-file` (600).
+- `docker/repo-guard.ts` blocks reviewer reads outside `/repo`.
+- Verified e2e: `/pi-config/models.json` read blocked (no leak), report
+  framed, fixture poison still flagged. `REVIEW_MODEL` now mandatory.
 
 ## Review round 2026-12-15
 - Three herdr agents reviewed (docs/reviews/): t17 hostile-security, t18

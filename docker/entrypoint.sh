@@ -12,6 +12,9 @@ mkdir -p "$HOME/.pi/agent"
 cp /pi-config/models.json "$HOME/.pi/agent/models.json"
 printf '{ "quietStartup": true }\n' > "$HOME/.pi/agent/settings.json"
 
+mkdir -p "$HOME/.pi/agent/extensions"
+cp /pi-config/repo-guard.ts "$HOME/.pi/agent/extensions/repo-guard.ts"
+
 cd /repo
 
 set -- --print "$(cat /question.txt)" \

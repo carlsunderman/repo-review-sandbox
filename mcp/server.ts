@@ -2,10 +2,11 @@
 // repo-review-sandbox MCP server.
 // Exposes review_repo: clones a repo, runs a read-only pi agent inside an
 // ephemeral Docker container, returns the report as untrusted data.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -20,6 +21,35 @@ const MODEL = process.env.REVIEW_MODEL ?? "";
 const MODES_FILE =
   process.env.REVIEW_PI_MODELS_FILE ?? join(homedir(), ".pi/agent/models.json");
 const CLONE_TIMEOUT_SECONDS = 300;
+const GUARD_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "docker", "repo-guard.ts");
+
+type ProviderEntry = Record<string, unknown> & { apiKey?: string };
+
+// F-02: the reviewer must not see unrelated provider credentials. Extract the
+// single provider named by the model spec, rewrite its apiKey to the
+// $REVIEW_API_KEY interpolation, and hand the real key back for --env-file
+// (env-file keeps it out of host `ps` output).
+function buildSlimProviderConfig(
+  full: { providers?: Record<string, ProviderEntry> },
+  providerName: string,
+): { config: string; apiKey: string } {
+  const entry = full.providers?.[providerName];
+  if (!entry) {
+    const available = Object.keys(full.providers ?? {}).join(", ");
+    throw new Error(`provider ${JSON.stringify(providerName)} not in ${MODES_FILE}; available: ${available}`);
+  }
+  const raw = String(entry.apiKey ?? "");
+  let apiKey = raw;
+  if (raw.startsWith("$")) {
+    apiKey = process.env[raw.slice(1)] ?? "";
+    if (!apiKey) throw new Error(`apiKey references $${raw.slice(1)} which is not set in the MCP server environment`);
+  } else if (raw.startsWith("!")) {
+    apiKey = execFileSync(raw.slice(1), { shell: true, encoding: "utf8" }).trim();
+  }
+  if (!apiKey) throw new Error(`provider ${JSON.stringify(providerName)} has no apiKey`);
+  const slim = { providers: { [providerName]: { ...entry, apiKey: "$REVIEW_API_KEY" } } };
+  return { config: JSON.stringify(slim, null, 1), apiKey };
+}
 
 const PREAMBLE = [
   "You are a code reviewer running inside a disposable sandbox.",
@@ -103,6 +133,24 @@ server.registerTool(
       };
     }
 
+    const guardStat = await lstat(GUARD_FILE).catch(() => null);
+    if (!guardStat?.isFile()) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: `Sandbox guard extension not found at ${GUARD_FILE}. The server must run from its repository layout.` }],
+      };
+    }
+
+    // Single-provider sandbox config requires an explicit provider.
+    const modelSpec = (model ?? MODEL).trim();
+    const slash = modelSpec.indexOf("/");
+    if (slash <= 0) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: `A provider/model spec is required (model argument or REVIEW_MODEL env), got: ${JSON.stringify(modelSpec)}. Example: "anthropic/claude-sonnet-4".` }],
+      };
+    }
+
     const work = await mkdtemp(join(tmpdir(), "repo-review-"));
     const cloneDir = join(work, "repo");
     const outDir = join(work, "out");
@@ -114,6 +162,20 @@ server.registerTool(
         `${PREAMBLE}\n\nRepository: ${repo}\n\nRequest: ${question}\n`,
       );
       await mkdir(outDir);
+
+      let slim: { config: string; apiKey: string };
+      try {
+        slim = buildSlimProviderConfig(
+          JSON.parse(await readFile(MODES_FILE, "utf8")) as { providers?: Record<string, ProviderEntry> },
+          modelSpec.slice(0, slash),
+        );
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: String(err) }] };
+      }
+      const providerFile = join(work, "models.json");
+      const envFile = join(work, "env");
+      await writeFile(providerFile, slim.config, { mode: 0o600 });
+      await writeFile(envFile, `REVIEW_API_KEY=${slim.apiKey}\n`, { mode: 0o600 });
 
       // Clone without running repo-supplied hooks, without submodules, and
       // without prompting for credentials on the host.
@@ -142,11 +204,13 @@ server.registerTool(
         "--user", "1000:1000",
         "--tmpfs", "/tmp:rw,size=512m",
         "-v", `${cloneDir}:/repo:ro`,
-        "-v", `${MODES_FILE}:/pi-config/models.json:ro`,
+        "-v", `${providerFile}:/pi-config/models.json:ro`,
+        "-v", `${GUARD_FILE}:/pi-config/repo-guard.ts:ro`,
         "-v", `${outDir}:/out`,
         "-v", `${questionFile}:/question.txt:ro`,
         "--network", NETWORK,
-        "-e", `REVIEW_MODEL=${model ?? MODEL}`,
+        "--env-file", envFile,
+        "-e", `REVIEW_MODEL=${modelSpec}`,
         "--label", "repo-review-sandbox=1",
         IMAGE,
       ];

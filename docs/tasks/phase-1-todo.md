@@ -11,7 +11,10 @@
 | T6 | External review round (herdr agents t17/t18/t19) + fixes | High | Done | docs/reviews/; fixed: mkdir outDir, --no-context-files, clone hardening, timeout kill, report framing sanitize, cap-drop/user/no-new-privileges, pinned pi version, fixture committed + make-fixture.sh, MCP e2e test |
 
 ## Review follow-ups (deferred)
-- F-02: generate a reviewer-only models.json (single provider, no unrelated keys) — Phase 2.
+- ~~F-02: reviewer-only models.json~~ Done 2026-12-15: single-provider config
+  generated from the model spec; API key via docker `--env-file` (mode 600,
+  out of host `ps`); `docker/repo-guard.ts` extension blocks reads outside
+  /repo. Verified: reviewer's read of `/pi-config/models.json` is blocked.
 - F-03 residual: report framing is advisory; a host agent must still treat report text as data.
 - F-04: egress-proxy network (M2).
 - F-07: pin image by digest in REVIEW_IMAGE default.
