@@ -1,0 +1,19 @@
+{
+  "name": "repo-review-sandbox-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "repo-review-sandbox-mcp": "dist/server.js"
+  },
+  "scripts": {
+    "build": "tsc -p ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  }
+}

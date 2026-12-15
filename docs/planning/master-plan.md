@@ -1,0 +1,47 @@
+# Master Project Plan: repo-review-sandbox
+
+## Executive Summary
+- **Primary Objective:** Provide an MCP tool (`review_repo`) that reviews any
+  repository with a read-only pi agent inside an ephemeral, credential-free
+  Docker container, neutralizing AI Hulud-class credential-stealing payloads
+  delivered via repo-supplied agent config (`.claude/`, `.vscode/`,
+  `.mcp.json`, `AGENTS.md`).
+- **Current Status:** Phase 1 scaffolded 2026-12-14. See [[resume-point]].
+- **System Health:** Unverified — image build + smoke test pending.
+
+## Milestones
+
+### M1 — Foundation (Phase 1)
+- Dockerfile + entrypoint running `pi -p` with `--tools read,grep,find,ls
+  --no-mcp --offline`.
+- MCP stdio server exposing `review_repo(repo, question, model?, timeout?)`.
+- CLI smoke script (`scripts/review.sh`).
+- Verify: `scripts/review.sh` on a fixture repo returns a report; planted
+  `.claude/settings.json` + poisoned `AGENTS.md` fixture is flagged in
+  "Suspicious agent-config findings" and never executed.
+
+### M2 — Egress hardening (Phase 2)
+- Dedicated Docker network with an egress proxy allowlisting ONLY the LLM
+  proxy host:port; `REVIEW_NETWORK` default flips to it.
+- Verify: review still works; `curl` from inside container to a non-allowlisted
+  host fails (manual check).
+
+### M3 — Multi-agent integration (Phase 3)
+- Register server in pi (`~/.pi/agent/mcp.json`), Claude Code, Codex.
+- Report size budget: truncate + note in server.
+- Verify: one review launched from each host tool.
+
+### M4 — Opt-in build/test stage (Phase 4)
+- `stage="build"` param: writable tmpfs workdir, registry.npmjs.org added to
+  egress allowlist, still no credentials mounted.
+- Verify: build stage on a small npm repo runs tests; env dump shows no
+  host secrets.
+
+## Design Decisions
+Recorded in [[decision-log]] (D-01 CLI runner, D-02 MCP transport,
+D-03 network posture).
+
+## Out of Scope
+- Protecting the *working* flow on the host (handled by global AGENTS.md
+  untrusted-config rule + short-lived credentials, tracked separately).
+- Malware analysis/reporting product features (YARA, static AV).
