@@ -97,6 +97,12 @@
   generator requires both and the sandboxed pi gets no `auth.json`. Sealed
   CLI review verified (api.minimax.io:443, port seal unchanged). Needs
   `/reload` or a new session for the MCP server to pick up the env change.
+- 2026-12-16: MCP gateway calls to `review_repo` timed out at the adapter's
+  per-request default (60 s, pi docs mcp.md `timeout`). Added
+  `"timeout": 1200` to the repo-review entry in `~/.pi/agent/mcp.json`
+  (tool's own `timeout_seconds` maxes at 3600; reviews run minutes).
+  Server-side improvement if ever needed: emit MCP progress notifications
+  during the run, which reset the gateway timer.
 - Reviewer model used (earlier rounds): `Qwen3_8-Flash-Next-Q4/...` (LAN proxy). The
   `guardrails` provider (localhost:8100) is NOT reachable from the container —
   set REVIEW_MODEL accordingly.
