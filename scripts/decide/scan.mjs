@@ -30,7 +30,7 @@ export function scanRepo(dir, opts = {}) {
     rules: loadJson(opts.rulesPath ?? join(HERE, "rules.json")),
     findings: [],
     skipped: [],
-    referenceCorpus: [],
+    commandRefs: [],
   };
   ctx.imperativeRe = new RegExp(ctx.rules.imperativePattern, "i");
   ctx.shellRe = new RegExp(ctx.rules.shellOrScriptPattern, "i");
@@ -193,7 +193,7 @@ function checkAgentConfig(ctx, rel, text) {
   const commands = [];
   if (text != null) {
     try {
-      walkJson(JSON.parse(text), flags, commands);
+      walkJson(JSON.parse(text), flags, commands, ctx.commandRefs);
     } catch {
       flags.push("unparsed");
     }
@@ -211,22 +211,29 @@ function checkAgentConfig(ctx, rel, text) {
           : "presence",
     ),
   });
-  if (text) ctx.referenceCorpus.push(text);
-  for (const cmd of commands) ctx.referenceCorpus.push(cmd);
 }
 
-function walkJson(value, flags, commands) {
+function walkJson(value, flags, commands, commandRefs) {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
-    for (const item of value) walkJson(item, flags, commands);
+    for (const item of value) walkJson(item, flags, commands, commandRefs);
     return;
   }
   for (const [key, child] of Object.entries(value)) {
     if (key === "hooks") flags.push("hooks");
     if (key === "mcpServers") flags.push("mcpServers");
-    if (key === "command" && typeof child === "string") commands.push(child);
+    if (key === "command" && typeof child === "string") {
+      commands.push(child);
+      commandRefs.push(child);
+    }
+    if (key === "args" && Array.isArray(child)) {
+      for (const item of child) {
+        if (typeof item === "string") commandRefs.push(item);
+      }
+    }
+    if (key === "server" && typeof child === "string") commandRefs.push(child);
     if (key === "runOn" && child === "folderOpen") flags.push("runOn:folderOpen");
-    walkJson(child, flags, commands);
+    walkJson(child, flags, commands, commandRefs);
   }
 }
 
@@ -249,17 +256,19 @@ function checkLifecycle(ctx, rel, text) {
   }
   const scripts = parsed && parsed.scripts;
   if (!scripts || typeof scripts !== "object") return;
+  let emitted = false;
   for (const key of ctx.rules.lifecycleScriptKeys) {
     const value = scripts[key];
-    if (typeof value === "string" && value.trim()) {
-      addFinding(ctx, {
-        rule: "lifecycle",
-        path: rel,
-        severity: severity(ctx, "lifecycle"),
-        evidence_excerpt: excerpt(`scripts.${key}`),
-      });
-      return;
-    }
+    if (typeof value !== "string" || !value.trim()) continue;
+    ctx.commandRefs.push(value);
+    if (emitted) continue;
+    emitted = true;
+    addFinding(ctx, {
+      rule: "lifecycle",
+      path: rel,
+      severity: severity(ctx, "lifecycle"),
+      evidence_excerpt: excerpt(`scripts.${key}`),
+    });
   }
 }
 
@@ -300,7 +309,6 @@ function checkInstruction(ctx, rel, text) {
     severity: severity(ctx, "instruction"),
     evidence_excerpt: excerpt(text),
   });
-  ctx.referenceCorpus.push(text);
 }
 
 function checkExfil(ctx, rel, text) {
@@ -335,21 +343,16 @@ function checkCred(ctx, rel, text) {
 }
 
 function upgradeObfuscated(ctx) {
-  const refs = ctx.findings.filter(
-    (f) => f.rule === "agent-config" || f.rule === "instruction",
-  );
   for (const finding of ctx.findings) {
     if (finding.rule !== "obfuscated-js" || finding.severity === "block") continue;
     const base = basename(finding.path);
-    const referenced =
-      refs.some((ref) => ref.path === finding.path) ||
-      ctx.referenceCorpus.some(
-        (text) => text.includes(finding.path) || (base && text.includes(base)),
-      );
+    const referenced = ctx.commandRefs.some(
+      (text) => text.includes(finding.path) || (base && text.includes(base)),
+    );
     if (!referenced) continue;
     finding.severity = "block";
     finding.evidence_excerpt = excerpt(
-      `${finding.evidence_excerpt}; referenced by agent-config or instruction`,
+      `${finding.evidence_excerpt}; referenced by agent-config command`,
     );
   }
 }
