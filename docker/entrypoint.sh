@@ -15,10 +15,20 @@ printf '{ "quietStartup": true }\n' > "$HOME/.pi/agent/settings.json"
 mkdir -p "$HOME/.pi/agent/extensions"
 cp /pi-config/repo-guard.ts "$HOME/.pi/agent/extensions/repo-guard.ts"
 
-cd /repo
+# static: read-only review of /repo. build: writable copy at /tmp/work with
+# bash enabled (detonation-lite: repo scripts actually run here).
+STAGE="${REVIEW_STAGE:-static}"
+TOOLS="read,grep,find,ls"
+if [ "$STAGE" = "build" ]; then
+  cp -a /repo /tmp/work
+  cd /tmp/work
+  TOOLS="$TOOLS,bash"
+else
+  cd /repo
+fi
 
 set -- --print "$(cat /question.txt)" \
-       --tools read,grep,find,ls \
+       --tools "$TOOLS" \
        --no-mcp --offline --no-context-files
 if [ -n "${REVIEW_MODEL:-}" ]; then
   set -- "$@" --model "$REVIEW_MODEL"

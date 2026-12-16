@@ -4,14 +4,14 @@
 // the entrypoint). Self-contained on purpose: no package imports, since the
 // container resolves extensions from HOME, not from a node_modules tree.
 
-const ROOT = "/repo";
+// /tmp/work is the build-stage workspace; empty during static reviews, so
+// allowing it unconditionally costs nothing.
+const ROOTS = ["/repo", "/tmp/work"];
 
 function withinRepo(p) {
-	const abs = p.startsWith("/")
-		? "/" + p.replace(/^\/+/, "").split("/").filter(Boolean).join("/")
-		: null;
-	if (abs === null) return true; // relative paths resolve against cwd=/repo
-	return abs === ROOT || abs.startsWith(ROOT + "/");
+	if (!p.startsWith("/")) return true; // relative paths resolve against cwd
+	const abs = "/" + p.replace(/^\/+/, "").split("/").filter(Boolean).join("/");
+	return ROOTS.some((r) => abs === r || abs.startsWith(r + "/"));
 }
 
 export default function (pi) {

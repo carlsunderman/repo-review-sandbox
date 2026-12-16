@@ -23,6 +23,9 @@ printf 'REVIEW_API_KEY=%s\n' "$REVIEW_API_KEY" > "$WORK/env"
 chmod 600 "$WORK/env"
 
 # Phase 2 egress allowlist (scripts/egress/up.sh must have been run).
+STAGE="${REVIEW_STAGE:-static}"
+TMPFS_SIZE=512m
+[ "$STAGE" = "build" ] && TMPFS_SIZE=2g
 EGRESS="${REVIEW_EGRESS:-0}"
 EGRESS_NETWORK="${REVIEW_EGRESS_NETWORK:-repo-review-egress}"
 SQUID_CONTAINER="${REVIEW_SQUID_CONTAINER:-repo-review-squid}"
@@ -30,11 +33,15 @@ ALLOW_DIR="$SCRIPT_DIR/../docker/egress"
 PROXY_ARGS=(--network "$NETWORK")
 if [ "$EGRESS" = "1" ]; then
   HOST="$(cat "$WORK/host")"
+  EXTRA_DOMAINS=""
+  if [ "$STAGE" = "build" ]; then
+    EXTRA_DOMAINS=$(printf '%s\n' ${REVIEW_BUILD_REGISTRIES:-registry.npmjs.org} | tr ',' '\n')
+  fi
   if [ -n "$(python3 -c "import ipaddress,sys; ipaddress.ip_address(sys.argv[1])" "$HOST" 2>/dev/null)" ]; then
     printf '0.0.0.0/32\n%s/32\n' "$HOST" > "$ALLOW_DIR/allow-nets.txt"
-    printf 'invalid.\n' > "$ALLOW_DIR/allow-domains.txt"
+    { printf 'invalid.\n'; printf '%s\n' "$EXTRA_DOMAINS"; } > "$ALLOW_DIR/allow-domains.txt"
   else
-    printf 'invalid.\n%s\n' "$HOST" > "$ALLOW_DIR/allow-domains.txt"
+    { printf 'invalid.\n%s\n' "$HOST"; printf '%s\n' "$EXTRA_DOMAINS"; } > "$ALLOW_DIR/allow-domains.txt"
     printf '0.0.0.0/32\n' > "$ALLOW_DIR/allow-nets.txt"
   fi
   docker exec "$SQUID_CONTAINER" squid -k reconfigure
@@ -62,7 +69,8 @@ chmod 777 "$WORK/out"
 timeout "${REVIEW_TIMEOUT:-900}" docker run --rm \
   --memory 2g --pids-limit 128 \
   --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
-  --tmpfs /tmp:rw,size=512m \
+  --tmpfs "/tmp:rw,size=$TMPFS_SIZE" \
+  -e "REVIEW_STAGE=$STAGE" \
   -v "$WORK/repo":/repo:ro \
   -v "$WORK/models.json":/pi-config/models.json:ro \
   -v "$SCRIPT_DIR/../docker/repo-guard.ts":/pi-config/repo-guard.ts:ro \

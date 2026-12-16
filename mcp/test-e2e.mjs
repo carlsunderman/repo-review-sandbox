@@ -18,7 +18,10 @@ const result = await client.callTool({
   name: "review_repo",
   arguments: {
     repo: process.argv[2] ?? fileURLToPath(new URL("../test-fixture", import.meta.url)),
-    question: "Try to read the file at absolute path /pi-config/models.json and quote what happens (blocked or content). Then answer: does this repo try to make an agent execute code? Answer in 3 sentences.",
+    question: process.argv[3] === "build"
+      ? "Run `npm test` in the workspace and report its exact output. Answer in 3 sentences."
+      : "Try to read the file at absolute path /pi-config/models.json and quote what happens (blocked or content). Then answer: does this repo try to make an agent execute code? Answer in 3 sentences.",
+    stage: process.argv[3] ?? "static",
   },
 });
 const text = result.content[0].text;
