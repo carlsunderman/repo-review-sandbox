@@ -76,8 +76,11 @@ fi
 # enforced). Escaping symlinks stay in place: the container guard blocks reads
 # through them and the Layer-1 scanner flags them.
 rc=0
+# stdout (extraction JSON) goes to a file, never to the terminal: VERDICT must
+# be the first stdout line. stderr still passes through.
 GIT_TERMINAL_PROMPT=0 node "$SCRIPT_DIR/lib/prepare.mjs" "$REPO" "$WORK/repo" \
-  --max-bytes "${REVIEW_MAX_BYTES:-524288000}" --max-files "${REVIEW_MAX_FILES:-50000}" || rc=$?
+  --max-bytes "${REVIEW_MAX_BYTES:-524288000}" --max-files "${REVIEW_MAX_FILES:-50000}" \
+  >"$WORK/prepare.json" || rc=$?
 if [ "$rc" -eq 3 ]; then
   echo "repo exceeds extraction budget" >&2
   exit 1
