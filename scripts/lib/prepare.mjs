@@ -213,3 +213,56 @@ function streamBlob(cwd, sha, destPathName, onChunk) {
     });
   });
 }
+
+function parseCliArgs(argv) {
+  const positional = [];
+  let maxBytes;
+  let maxFiles;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--max-bytes" || arg === "--max-files") {
+      const value = Number(argv[++i]);
+      if (!Number.isFinite(value) || value < 0) return { error: `invalid ${arg} value` };
+      if (arg === "--max-bytes") maxBytes = value;
+      else maxFiles = value;
+    } else if (arg.startsWith("-")) {
+      return { error: `unknown option ${arg}` };
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (positional.length !== 2) {
+    return {
+      error: "usage: node scripts/lib/prepare.mjs <source> <destDir> [--max-bytes N] [--max-files N]",
+    };
+  }
+  return { source: positional[0], destDir: positional[1], maxBytes, maxFiles };
+}
+
+function runningAsCli() {
+  if (!process.argv[1]) return false;
+  return import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+}
+
+// CLI contract: success JSON on stdout with exit 0, BudgetError on stderr with
+// exit 3, any other error on stderr with exit 1. destDir must be fresh: a
+// budget failure keeps its partial tree by design, so a retry needs a new dest.
+async function main() {
+  const parsed = parseCliArgs(process.argv.slice(2));
+  if (parsed.error) {
+    console.error(parsed.error);
+    process.exit(1);
+  }
+  try {
+    const result = await prepareRepo(parsed.source, parsed.destDir, {
+      maxBytes: parsed.maxBytes,
+      maxFiles: parsed.maxFiles,
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(err instanceof BudgetError ? 3 : 1);
+  }
+}
+
+if (runningAsCli()) main();

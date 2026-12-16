@@ -72,8 +72,19 @@ if [ "$EGRESS" = "1" ]; then
     -e NO_PROXY=)
 fi
 
-GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null clone --depth 1 --no-hardlinks \
-  --no-recurse-submodules -- "$REPO" "$WORK/repo"
+# Smudge-free extraction (clone --no-checkout + plumbing reads, budgets
+# enforced). Escaping symlinks stay in place: the container guard blocks reads
+# through them and the Layer-1 scanner flags them.
+rc=0
+GIT_TERMINAL_PROMPT=0 node "$SCRIPT_DIR/lib/prepare.mjs" "$REPO" "$WORK/repo" \
+  --max-bytes "${REVIEW_MAX_BYTES:-524288000}" --max-files "${REVIEW_MAX_FILES:-50000}" || rc=$?
+if [ "$rc" -eq 3 ]; then
+  echo "repo exceeds extraction budget" >&2
+  exit 1
+fi
+if [ "$rc" -ne 0 ]; then
+  exit "$rc"
+fi
 
 # H-02: deterministic Layer-1 verdict from the cloned tree. Printed before the
 # untrusted report so it is machine-checkable and independent of the LLM.

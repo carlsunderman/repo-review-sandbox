@@ -2,7 +2,7 @@
 // repo-review-sandbox MCP server.
 // Exposes review_repo: clones a repo, runs a read-only pi agent inside an
 // ephemeral Docker container, returns the report as untrusted data.
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -37,6 +37,12 @@ const EGRESS_RESET = join(REPO_ROOT, "scripts", "egress", "reset.sh");
 // server-side; the requesting (repo-influenced) agent cannot opt in itself.
 const ALLOW_BUILD = process.env.REVIEW_ALLOW_BUILD === "1";
 const REPORT_MAX_BYTES = 64 * 1024;
+
+// Smudge-free host-side extraction (scripts/lib/prepare.mjs).
+const PREPARE_SCRIPT = join(REPO_ROOT, "scripts", "lib", "prepare.mjs");
+const PREPARE_MAX_BUFFER = 8 * 1024 * 1024;
+const MAX_BYTES = Number.parseInt(process.env.REVIEW_MAX_BYTES ?? "524288000", 10) || 524288000;
+const MAX_FILES = Number.parseInt(process.env.REVIEW_MAX_FILES ?? "50000", 10) || 50000;
 
 // Deterministic pre-scan (scripts/decide/scan.mjs).
 const SCAN_SCRIPT = join(REPO_ROOT, "scripts", "decide", "scan.mjs");
@@ -73,6 +79,41 @@ function releaseReviewSlot(): void {
 
 type ProviderEntry = Record<string, unknown> & { apiKey?: string };
 
+// L-04: only these provider fields are copied into the container config; every
+// other field in the source entry (including anything credential-bearing) is
+// dropped. Headers are kept only when their name does not look secret and
+// their value neither embeds the resolved key nor expands to a token-like
+// value from this process's environment.
+const PROVIDER_FIELDS = ["baseUrl", "api", "models"] as const;
+const SECRET_HEADER_NAME = /auth|token|key|secret/i;
+const TOKEN_LIKE = /^[A-Za-z0-9_.-]{20,}$/;
+
+function slimProviderFields(entry: ProviderEntry, resolvedKey: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of PROVIDER_FIELDS) {
+    if (entry[field] !== undefined) out[field] = entry[field];
+  }
+  const headers = entry.headers;
+  if (headers && typeof headers === "object" && !Array.isArray(headers)) {
+    const envTokens = Object.values(process.env).filter(
+      (value): value is string => typeof value === "string" && TOKEN_LIKE.test(value),
+    );
+    const kept: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (SECRET_HEADER_NAME.test(name)) continue;
+      if (typeof value === "string") {
+        if (value.includes(resolvedKey)) continue;
+        const ref = /^\$([A-Za-z_][A-Za-z0-9_]*)$/.exec(value.trim());
+        if (ref && process.env[ref[1]]) continue;
+        if (envTokens.some((token) => value.includes(token))) continue;
+      }
+      kept[name] = value;
+    }
+    out.headers = kept;
+  }
+  return out;
+}
+
 type Severity = "pass" | "warn" | "block";
 const SEVERITY_RANK: Record<Severity, number> = { pass: 0, warn: 1, block: 2 };
 
@@ -108,7 +149,8 @@ function buildSlimProviderConfig(
     apiKey = process.env[raw.slice(1)] ?? "";
     if (!apiKey) throw new Error(`apiKey references $${raw.slice(1)} which is not set in the MCP server environment`);
   } else if (raw.startsWith("!")) {
-    apiKey = execFileSync(raw.slice(1), { shell: true, encoding: "utf8" }).trim();
+    // L-04: the server never runs a provider-supplied shell command to obtain a key.
+    throw new Error(`provider ${JSON.stringify(providerName)} uses a "!command" apiKey; the MCP server refuses to execute it. Configure the key directly or through an environment reference.`);
   }
   if (!apiKey) throw new Error(`provider ${JSON.stringify(providerName)} has no apiKey`);
   const baseUrl = String(entry.baseUrl ?? "");
@@ -119,7 +161,9 @@ function buildSlimProviderConfig(
   } catch {
     /* validated below only when egress needs it */
   }
-  const slim = { providers: { [providerName]: { ...entry, apiKey: "$REVIEW_API_KEY" } } };
+  const slim = {
+    providers: { [providerName]: { ...slimProviderFields(entry, apiKey), apiKey: "$REVIEW_API_KEY" } },
+  };
   return { config: JSON.stringify(slim, null, 1), apiKey, host };
 }
 
@@ -407,33 +451,48 @@ server.registerTool(
           }
         }
 
-        // Clone without running repo-supplied hooks, without submodules, and
-        // without prompting for credentials on the host.
+        // Smudge-free extraction: clone --no-checkout plus plumbing reads, with
+        // hooks and filters never run and byte/file budgets enforced
+        // (scripts/lib/prepare.mjs owns the git flags and env now).
+        // Escaping symlinks are intentionally left in place: the container guard
+        // blocks reads through them and the Layer-1 scanner flags them.
         const cloneMs = Math.min(
           Math.min(timeout_seconds, CLONE_TIMEOUT_SECONDS) * 1000,
           remainingMs(),
         );
         if (cloneMs <= 0) return errorResult("Deadline exceeded before the clone started.");
+        let preparedCommit: string | null = null;
         try {
-          await run(
-            "git",
+          const { stdout } = await run(
+            "node",
             [
-              "-c", "core.hooksPath=/dev/null",
-              "clone", "--depth", "1", "--no-hardlinks", "--no-recurse-submodules",
-              "--", repo, cloneDir,
+              PREPARE_SCRIPT, repo, cloneDir,
+              "--max-bytes", String(MAX_BYTES),
+              "--max-files", String(MAX_FILES),
             ],
-            { timeout: cloneMs, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+            {
+              timeout: cloneMs,
+              maxBuffer: PREPARE_MAX_BUFFER,
+              env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            },
           );
+          const prepared: unknown = JSON.parse(stdout);
+          const commit = (prepared as { commit?: unknown }).commit;
+          preparedCommit = typeof commit === "string" ? commit : null;
         } catch (err) {
+          // prepare.mjs exits 3 when a budget is exceeded; execFile puts the
+          // exit status on the rejection as `code`.
+          if ((err as { code?: unknown }).code === 3) {
+            return errorResult(`Repository exceeds the extraction budget (REVIEW_MAX_BYTES=${MAX_BYTES}, REVIEW_MAX_FILES=${MAX_FILES}); refusing to extract it.`);
+          }
           return errorResult(`Clone failed: ${String(err).slice(0, 500)}`);
         }
 
         // Deterministic verdict first: it must exist even when the review fails.
         const scan = await runScan(cloneDir, Math.min(SCAN_TIMEOUT_MS, remainingMs()));
         await writeFile(findingsFile, JSON.stringify(scan, null, 1), { mode: 0o644 });
-        const repoCommit = await run("git", ["-C", cloneDir, "rev-parse", "HEAD"], { timeout: 15_000 })
-          .then(({ stdout }) => stdout.trim())
-          .catch(() => null);
+        // The extracted tree is not a git checkout; prepare reports the commit.
+        const repoCommit = preparedCommit;
         const structured = (llm: Severity | null): Record<string, unknown> => ({
           verdict: combineVerdict(scan.verdict, llm),
           verdict_sources: { rules: scan.verdict, llm },

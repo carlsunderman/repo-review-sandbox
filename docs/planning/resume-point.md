@@ -1,15 +1,44 @@
 # Resume Point
+## RESUME HERE
+- **Last completed:** Round-4 review remediation, phases 1-2 — commits
+  `5aa8b68` (T1-T3: H-01 guard rewrite, H-02 Layer-1 scanner, M-06 squid ACLs
+  + shared host classifier), `a349178` (T4/T5: smudge-free extraction, egress
+  runtime dir + flock helpers, CLI hardening), `d0a9d13` (T6: server verdict
+  plumbing, container lifecycle, seal defaults). In the worktree (uncommitted
+  at T9): T7 (prepare.mjs CLI wired into `mcp/server.ts` + `scripts/review.sh`,
+  L-04 server + py) and T8 (e2e assertions, squid digest pin). Docs refreshed
+  at T9: README (§Configuration, §Verdict, limitations), decision-log
+  D-07..D-10, master-plan status, AGENTS.md codebase map, `.dockerignore`.
+- **Next:** remaining open items — (1) Jev layer is optional, not blocking;
+  (2) flipping `REVIEW_EGRESS` default to `1` is pending an operator decision
+  (still opt-in: default `0`/`bridge`, `stage=build` already requires it);
+  (3) Docker e2e smoke (`node mcp/test-e2e.mjs` static + build) has not been
+  run this round — needs Docker + built `mcp/dist/` + image.
+- **System health 2026-12-16:** `node --test docker/test/` 24/24 pass,
+  `node --test scripts/decide/test/` 20/20 pass,
+  `node --test scripts/lib/test/` 67/67 pass (host Node 24.15.0).
+- **Key context:** README §Configuration is the env-var source of truth;
+  egress helper contract in `.coord/evidence-T5.md`; security invariants in
+  `AGENTS.md`; decisions D-07..D-10.
 
 ## Last Completed
 - 2026-12-14: Phase 1 scaffold — Dockerfile, entrypoint, MCP server
   (`mcp/server.ts`), build + smoke scripts, README, planning docs. Committed.
-
+- 2026-12-16: Round-4 review remediation, phases 1-2 (commits `5aa8b68`,
+  `a349178`, `d0a9d13`; T7/T8/T9 in the worktree) — H-01 guard confinement,
+  H-02 deterministic Layer-1 scanner + host-computed verdict,
+  M-01/M-03 smudge-free extraction with budgets, M-02/L-02 capped regular-file
+  reads, M-04 per-run container names / kill-after / shared deadline /
+  concurrency semaphore, M-05 egress runtime dir + flock helpers, M-06 squid
+  port+method seals + classifier, M-07 allowed-models gate, L-01 untrusted
+  framing + control-char stripping, L-04 provider field allowlist (server +
+  py), L-06 e2e assertions, L-08 squid digest pin.
 ## Next
 - Nothing blocking. Ideas: flip REVIEW_EGRESS default to 1 once squid feels
-  stable; per-repo review presets; GitHub-URL clone auth for private repos
-  (currently clone runs with host git credentials — public URLs only in
-  practice; see t18 round-1 note).
-
+  stable (operator decision pending); per-repo review presets; GitHub-URL
+  clone auth for private repos (currently the host fetch may use host git
+  credentials — public URLs only in practice; see t18 round-1 note); optional
+  Jev layer; run the Docker e2e (`node mcp/test-e2e.mjs`) for static + build.
 ## Phase 4 review round + hardening 2026-12-16
 - t17b/t18b findings fixed (D-06): key scrubbed from env (`env -u`, verified
   ENVKEYCOUNT=0 via fake-pi), `REVIEW_ALLOW_BUILD` operator gate, guard
@@ -17,7 +46,6 @@
   preamble + symlink-safe report read, 64 KiB report cap, egress lock.
 - Registration final: env = REVIEW_MODEL + REVIEW_EGRESS=1 +
   REVIEW_ALLOW_BUILD=1.
-
 ## Registered + Phase 4 2026-12-15
 - `repo-review` registered in `~/.pi/agent/mcp.json` (backup:
   `mcp.json.bak.pre-repo-review`) with REVIEW_MODEL + REVIEW_EGRESS=1.
@@ -25,19 +53,16 @@
 - Phase 4 build stage (e05bbc3): bash + writable /tmp/work + registry
   allowlist; both stages e2e-verified. Review round t17b/t18b in
   docs/reviews/.
-
 ## Egress sealing 2026-12-15 (Phase 2, D-05)
 - `scripts/egress/up.sh|down.sh`; squid on `--internal` network; per-run
   allowlist from provider baseUrl; opt-in `REVIEW_EGRESS=1`.
 - Verified: direct egress = network unreachable; sentinel = 403;
   allowlisted = 200; full e2e review through proxy = report OK.
-
 ## F-02 + path scoping 2026-12-15
 - Single-provider models.json generated per call; key via `--env-file` (600).
 - `docker/repo-guard.ts` blocks reviewer reads outside `/repo`.
 - Verified e2e: `/pi-config/models.json` read blocked (no leak), report
   framed, fixture poison still flagged. `REVIEW_MODEL` now mandatory.
-
 ## Review round 2026-12-15
 - Three herdr agents reviewed (docs/reviews/): t17 hostile-security, t18
   code-correctness, t19 ops-verification.
@@ -46,8 +71,10 @@
   (`--no-context-files`); timeout no longer leaves wedged containers; clone
   hardened (`--`, no submodules, no cred prompts); report markers sanitized;
   container caps dropped + explicit uid; pi pinned @1.10.0 in image.
-
 ## System Health
+- GREEN 2026-12-16: unit suites — `docker/test/` 24/24,
+  `scripts/decide/test/` 20/20, `scripts/lib/test/` 67/67
+  (`node --test <dir>` on host Node 24.15.0). Docker e2e not re-run this round.
 - GREEN 2026-12-14: image builds (36s); poisoned-fixture smoke test passed —
   reviewer flagged all three exec surfaces, executed nothing;
   `mcp/dist/server.js` starts and exits clean.
@@ -57,13 +84,15 @@
 - Host prerequisites confirmed 2026-12-14: Docker 27.5.1, pi CLI supports
   `-p/--tools/--no-mcp/--offline`, provider config at
   `~/.pi/agent/models.json` points at LAN LLM proxy (reachable from bridge).
-
 ## Lessons Learned
 - pi CLI flags (`--print`, `--tools`, `--no-mcp`, `--offline`) make a custom
   SDK runner unnecessary for read-only review.
 - `git -c core.hooksPath=/dev/null clone` prevents repo-supplied git hooks
-  from running on the host during clone.
-
+  from running on the host during clone. (Round 4: hooks alone are not
+  enough — `prepare.mjs` uses `--no-checkout` + plumbing so smudge filters
+  never run either, D-09.)
 ## Open Risks
 - `REVIEW_PI_MODELS_FILE` may contain provider API keys; acceptable while
-  egress is open only to LAN/proxy, revisit with Phase 2.
+  egress is open only to LAN/proxy, revisit with Phase 2. (Round 4: only the
+  selected provider is copied into the container, key via `--env-file`; in
+  build stage the key remains readable in the container models.json.)

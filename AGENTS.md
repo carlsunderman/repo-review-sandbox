@@ -12,10 +12,22 @@
 - The sandbox reviewer is the **pi CLI headless** (`pi -p`) — do not add a
   custom SDK app unless Phase 4 needs fine control (see [[decision-log]] D-01).
 - Security invariants — never weaken without a decision-log entry:
-  - Container mounts no host credentials; `/repo` is `:ro`; container is `--rm`.
-  - Reviewer tools stay `read,grep,find,ls` — no bash, no write, no MCP.
-  - Clone always uses `-c core.hooksPath=/dev/null`.
-  - Reports returned to host agents stay wrapped in untrusted-data markers.
+  - Container mounts no host credentials; `/repo` is `:ro` (build stage copies
+    it into the container's `/tmp/work` tmpfs); container is `--rm`.
+  - Reviewer tools stay `read,grep,find,ls` — no write, no MCP. Bash exists
+    only in build stage, which requires operator `REVIEW_ALLOW_BUILD=1` and
+    sealed egress `REVIEW_EGRESS=1` on the server process.
+  - Repo extraction (host git) always runs with `-c core.hooksPath=/dev/null
+    -c core.fsmonitor=false`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_LFS_SKIP_SMUDGE=1`,
+    and `--no-checkout` + plumbing only (`scripts/lib/prepare.mjs`) — no
+    working-tree checkout, so no smudge filters (D-09).
+  - Reports returned to host agents stay wrapped in untrusted-data markers;
+    the deterministic verdict is computed on the host and printed outside the
+    untrusted markers.
+  - Egress allowlist state lives in `REVIEW_EGRESS_DIR` (default
+    `/tmp/repo-review-egress`), mutated only through `scripts/egress/apply.sh`
+    / `reset.sh` under `flock`; `docker/egress/allow-*.txt` are sentinel
+    sources, never rewritten at review time; the squid image is digest-pinned.
 
 ## 2. Directory Structure
 
@@ -77,25 +89,47 @@ a persistent plan, manage TODO lists, and track issues to resolution.
 
 ## Codebase Map
 ### Entry Points
-- mcp/server.ts – MCP stdio server (`review_repo` tool)
+- mcp/server.ts – MCP stdio server (`review_repo` tool); computes the verdict
+  on the host and frames the report
 - docker/entrypoint.sh – sandbox runner inside the container
+- docker/repo-guard.ts – pi extension confining reviewer reads to `/repo`
+  (+ `/tmp/work` in build, exact `/findings.json`)
 - scripts/review.sh – one-shot CLI review without MCP
+- scripts/lib/prepare.mjs – smudge-free extraction (clone --no-checkout +
+  plumbing, REVIEW_MAX_BYTES / REVIEW_MAX_FILES budgets)
+- scripts/lib/classify-host.mjs – shared provider host classifier
+  (`classifyHost`, `allowNetsEntry`)
+- scripts/decide/scan.mjs – deterministic Layer-1 scanner (`--iocs`),
+  rules.json / iocs.json
+- scripts/egress/{up,down,apply,reset}.sh – egress proxy lifecycle and
+  allowlist helpers (runtime dir + flock)
 - scripts/build-image.sh – image build
 
 ### Directory Roles
-- /mcp – MCP server (build: `npm run build` → dist/)
-- /docker – container entrypoint
-- /scripts – operator scripts
-- /docs – planning docs
+- /mcp – MCP server (build: `npm run build` → dist/); `test-e2e.mjs` is a
+  Docker smoke test, not unit CI
+- /docker – container entrypoint, guard extension, egress squid config +
+  sentinel allow files, guard tests (`docker/test/`)
+- /scripts – operator scripts, egress helpers, decision scanner
+  (`scripts/decide/`), shared libs + tests (`scripts/lib/`)
+- /docs – planning docs + review reports
 
 ### Configuration
-- All knobs are env vars, documented in README §Configuration
-  (REVIEW_IMAGE, REVIEW_MODEL, REVIEW_NETWORK, REVIEW_PI_MODELS_FILE).
+- All knobs are env vars, documented in README §Configuration.
+  Names: REVIEW_IMAGE, REVIEW_MODEL, REVIEW_NETWORK, REVIEW_PI_MODELS_FILE,
+  REVIEW_STAGE, REVIEW_TIMEOUT, REVIEW_ALLOW_BUILD, REVIEW_BUILD_REGISTRIES,
+  REVIEW_EGRESS, REVIEW_EGRESS_NETWORK, REVIEW_EGRESS_DIR,
+  REVIEW_SQUID_CONTAINER, REVIEW_SQUID_IMAGE, REVIEW_ALLOWED_MODELS,
+  REVIEW_MAX_CONCURRENCY, REVIEW_MAX_BYTES, REVIEW_MAX_FILES.
 
 ### Testing
-- Phase 1 verification is the poisoned-fixture smoke test
-  (docs/tasks/phase-1-todo.md T3). Load `~/.pi/agent/prompts/testing.md`
-  when real unit tests are added for server.ts.
+- Unit suites (node:test, no Docker):
+  - `node --test docker/test/` — guard extension
+  - `node --test scripts/decide/test/` — Layer-1 scanner
+  - `node --test scripts/lib/test/` — classifier, prepare, egress helpers
+- `node mcp/test-e2e.mjs` is a Docker smoke test (needs built dist/ + image),
+  not part of unit CI.
+- Load `~/.pi/agent/prompts/testing.md` for test rules.
 
 ## Local Norms
 - `npm run build` (tsc strict) must pass before committing mcp/ changes.

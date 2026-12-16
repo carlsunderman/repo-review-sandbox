@@ -111,3 +111,138 @@
   2. iptables rules per run — fragile, root-required.
 - **Consequences:** Phase 1 sandbox has LAN egress (no credentials inside
   anyway, so theft value is low until Phase 2 lands).
+
+## [D-07] Guard confinement: pi-equivalent normalization + realpath + path rewrite
+- **Date:** 2026-12-16
+- **Context:** Round-4 review finding H-01: the `repo-guard.ts` extension
+  checked a raw string prefix against `/repo`, so `..` segments, symlinks,
+  `file://` URLs, `~` expansion, `@`-prefixed paths and Unicode space
+  variants could bypass it and read paths outside `/repo` (including
+  `/pi-config/models.json`).
+- **Decision:** `docker/repo-guard.ts` normalizes every tool `path` exactly
+  the way pi resolves it (trim, Unicode space folding, one leading `@`
+  dropped, `~`/`~/` expanded against HOME, `file://` URLs converted through
+  the WHATWG `URL` global, `.`/`..` collapsed against the tool cwd), then
+  resolves symlinks with `realpathSync` walking up to the nearest existing
+  ancestor (`ENOENT` walks up; `EACCES`/`ELOOP`/`ENOTDIR` are fail-closed).
+  Roots are `/repo` and `/tmp/work` (empty in static stage). On allow, the
+  handler rewrites `event.input.path` to the resolved path so the tool opens
+  exactly what was checked. `/findings.json` is allowed by exact match only
+  (no subpaths or prefix lookalikes).
+- **Alternatives Considered:**
+  1. Container-level bind-mount containment only (no extension) — rejected:
+     the reviewer can still read anything under the container mount namespace
+     (e.g. `/pi-config`), which is what leaked the provider config.
+  2. Denylist of sensitive paths — rejected: infinite bypass surface; the
+     allowlist-of-roots + realpath approach is closed by construction.
+- **Consequences:** Guard tests in `docker/test/guard.test.mjs` (24 tests)
+  cover the bypass table, symlinked files/dirs and `/findings.json` tricks.
+  The guard is a static-stage boundary: build-stage code runs as the same uid
+  and can rewrite its own HOME copy, which is accepted (see D-06).
+
+## [D-08] Deterministic decision layer: rules are authoritative, LLM can only raise
+- **Date:** 2026-12-16
+- **Context:** Round-4 review finding H-02: the verdict was whatever the LLM
+  wrote, so a prompt-injected or confused reviewer could talk a malicious repo
+  down to "pass" and the result was not machine-checkable.
+- **Decision:** `scripts/decide/scan.mjs` (rules in `rules.json`, IOC hashes in
+  `iocs.json`) runs on the host against the extracted tree and produces
+  `{verdict, verdict_note, findings, skipped}` with verdict
+  `pass`/`warn`/`block` — `pass` = "no rule hits". On the MCP path the server
+  computes `combineVerdict(rules, llm)` as the maximum severity (`pass` <
+  `warn` < `block`); the LLM's last-line `SEVERITY:` can only raise the
+  verdict, never lower it. Scanner crash/timeout is `unavailable`, counted as
+  `pass` for combining but preserved in `verdict_sources.rules`. The verdict
+  is printed on the host before the untrusted report body, and the scan JSON
+  is written to `findings.json` and mounted read-only at `/findings.json`.
+- **Alternatives Considered:**
+  1. LLM-judged verdict with a structured output schema — rejected: same
+     prompt-injection surface that the sandbox exists to contain.
+  2. Fail the review on scanner error — rejected: the scanner is a host tool
+     and its failure should not make a benign repo un-reviewable; the
+     `unavailable` state is surfaced instead.
+- **Consequences:** Verdict semantics are independent of the model. CLI
+  (`scripts/review.sh`) currently prints the scanner verdict only
+  (`VERDICT: <verdict> (<n> findings)`) and does not combine the LLM severity.
+  The Layer-1 scanner is intentionally conservative (rule hits, not a safety
+  claim); rule quality is the place to tune false positives.
+
+## [D-09] Smudge-free host extraction with budgets
+- **Date:** 2026-12-16
+- **Context:** Round-4 review findings M-01 and M-03: a plain `git clone`
+  checks out the working tree on the host, running host git smudge/filter
+  drivers (e.g. git-lfs) configured in the host git config — `core.hooksPath`
+  does not stop filter drivers — and `--depth 1` is ignored for local-path
+  clones (no `file://`), so full history and unbounded repo size landed on
+  disk.
+- **Decision:** `scripts/lib/prepare.mjs` extracts via
+  `git clone --no-checkout --depth 1 --single-branch` (local paths converted
+  to `file://` so depth applies) followed by plumbing reads
+  (`git ls-tree -r -z HEAD` + `git cat-file blob <sha>` streamed into the
+  destination). Every git call runs with
+  `-c core.hooksPath=/dev/null -c core.fsmonitor=false`,
+  `GIT_CONFIG_NOSYSTEM=1` and `GIT_LFS_SKIP_SMUDGE=1`. Paths are validated
+  (no absolute, no `..` segment), budgets `REVIEW_MAX_BYTES` (500 MiB) and
+  `REVIEW_MAX_FILES` (50,000) are enforced during streaming (`BudgetError`,
+  CLI exit 3), and the temporary clone is removed. Symlinks (including
+  escaping targets) are created as-is and recorded in `skipped`; gitlinks are
+  skipped and recorded. Both `mcp/server.ts` and `scripts/review.sh` run the
+  module's CLI mode with the same budgets.
+- **Alternatives Considered:**
+  1. `git archive` piped to tar — rejected: still runs export-subst/attributes
+     filters and needs tar extraction; plumbing reads give per-entry control
+     and byte accounting.
+  2. Zip download from the host API / GitHub tarball — rejected: only works
+     for GitHub URLs and adds a network auth surface.
+- **Consequences:** The extracted tree is not a git checkout; the commit is
+  reported by `prepare.mjs` (`repo_commit`). Escaping symlinks stay in the
+  tree by design — the container guard blocks reads through them and the
+  Layer-1 scanner flags them. The host still fetches with host `git` (no
+  checkout/hooks/smudge) and may use host git credentials for the fetch;
+  credentials never enter the container.
+
+## [D-10] Egress allowlist runtime dir, flock, loud reload/reset failures, pinned squid
+- **Date:** 2026-12-16
+- **Context:** Round-4 review findings M-05 and M-06: allowlist files were
+  rewritten inside the git worktree, a reload failure or missing reset left
+  egress silently open, `squid.conf` allowed any destination port and any
+  method (npm publish PUT was a write channel), and the squid image tag was
+  unpinned. The D-06 in-process lock only serialized one process (CLI vs
+  server still raced).
+- **Decision:** Allowlist state lives in `REVIEW_EGRESS_DIR` (default
+  `/tmp/repo-review-egress`), outside the worktree, as `allow-domains.txt` /
+  `allow-nets.txt` plus `.lock`. `scripts/egress/apply.sh --provider <host>
+  [--registries csv]` and `scripts/egress/reset.sh` own all writes under
+  `exec 9>"$RUNTIME/.lock"; flock 9` (this supersedes the D-06 in-process
+  lock). Provider classification and registry validation reuse
+  `scripts/lib/classify-host.mjs`; each allowlist is rebuilt from the in-repo
+  sentinel files under `docker/egress/`. Reload is
+  `docker exec <squid> squid -k parse && docker exec <squid> squid -k reconfigure`;
+  either failure exits non-zero (apply restores the sentinels as safety,
+  reset still restores the files and reports the reload failure). On the MCP
+  path a failed reset is a loud warning appended outside the untrusted
+  markers and does not replace the review result; `scripts/review.sh` prints a
+  WARNING to stderr and keeps its exit code. `up.sh` seeds the runtime dir and
+  mounts the two files at the existing container paths; `down.sh` removes the
+  runtime dir only when it is the default path. `squid.conf` seals ports
+  (`Safe_ports` 80/443, `SSL_ports` 443, deny `!Safe_ports`, deny CONNECT
+  `!SSL_ports`) and methods (GET/HEAD globally, POST only toward allowlisted
+  destinations, PUT/DELETE denied everywhere), with deny rules before allows
+  (first-match `http_access`). The squid image is pinned by digest
+  (`REVIEW_SQUID_IMAGE`, L-08, `ubuntu/squid@sha256:6a097f68…e3bbe029`).
+- **Alternatives Considered:**
+  1. Keep files in `docker/egress/` with a directory lock — rejected: dirties
+     the worktree on every run and races across processes.
+  2. Best-effort reload (`|| true`) — rejected: a failed reload/reset must be
+     visible and non-zero; tests fake `docker` on PATH to assert the failure
+     paths.
+  3. Dedicated provider-only allowlist file to make POST truly provider-only —
+     deferred: currently the provider hostname shares `allow-domains.txt` with
+     build registries, so POST to a registry hostname is still possible in
+     build stage; publish/PUT stays denied globally.
+- **Consequences:** `docker/egress/allow-{domains,nets}.txt` are sentinel
+  sources only and must not be rewritten at review time. Runtime files are
+  updated in place (tmp + copy, not rename) so the container's file bind
+  mounts keep the same inode. A provider on a non-standard port needs its
+  port added to `Safe_ports` in `squid.conf` (commented example).
+

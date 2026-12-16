@@ -4,7 +4,7 @@
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 NET="${REVIEW_EGRESS_NETWORK:-repo-review-egress}"
-SQUID="${REVIEW_SQUID_IMAGE:-ubuntu/squid:latest}"
+SQUID="${REVIEW_SQUID_IMAGE:-ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}"
 NAME="${REVIEW_SQUID_CONTAINER:-repo-review-squid}"
 REVIEW_EGRESS_DIR="${REVIEW_EGRESS_DIR:-/tmp/repo-review-egress}"
 
