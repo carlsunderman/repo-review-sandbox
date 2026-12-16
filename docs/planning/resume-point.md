@@ -1,4 +1,16 @@
 # Resume Point
+
+## Post-remediation incident round 2026-12-16 (commits 27b5554, 01f56dc)
+- First production use of sealed egress exposed: provider port 8081 missing
+  from squid port seal (fixed, D-11), stale squid container silently reloading
+  old mounts (guard added in apply/reset, D-12), and scanner false-positive
+  escalation README->block (fixed: escalation only from agent-config commands).
+- Verified: ai-monitor review completed end-to-end sealed (VERDICT first line,
+  framed report); ai-monitor scanner verdict now warn (was block).
+- Design limitation confirmed live: a concurrent apply/reset from another
+  process narrows the allowlist mid-review (M-05 residual; flock prevents
+  interleaved writes, not cross-run resets). Run one review at a time across
+  CLI+MCP until per-run squid lands.
 ## RESUME HERE
 - **Last completed:** Round-4 review remediation, phases 1-2 — commits
   `5aa8b68` (T1-T3: H-01 guard rewrite, H-02 Layer-1 scanner, M-06 squid ACLs
@@ -78,7 +90,14 @@
 - GREEN 2026-12-14: image builds (36s); poisoned-fixture smoke test passed —
   reviewer flagged all three exec surfaces, executed nothing;
   `mcp/dist/server.js` starts and exits clean.
-- Reviewer model used: `Qwen3_8-Flash-Next-Q4/...` (LAN proxy). The
+- 2026-12-16: registered reviewer model switched to `minimax/MiniMax-M4`
+  (mcp.json backup: `mcp.json.bak.pre-minimax-sandbox`). The `minimax` entry
+  in `~/.pi/agent/models.json` gained `baseUrl` + `apiKey` (copied from
+  `auth.json`; backup `models.json.bak.pre-minimax-sandbox`) because the
+  generator requires both and the sandboxed pi gets no `auth.json`. Sealed
+  CLI review verified (api.minimax.io:443, port seal unchanged). Needs
+  `/reload` or a new session for the MCP server to pick up the env change.
+- Reviewer model used (earlier rounds): `Qwen3_8-Flash-Next-Q4/...` (LAN proxy). The
   `guardrails` provider (localhost:8100) is NOT reachable from the container —
   set REVIEW_MODEL accordingly.
 - Host prerequisites confirmed 2026-12-14: Docker 27.5.1, pi CLI supports

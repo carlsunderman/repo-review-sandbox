@@ -49,7 +49,7 @@ scripts/egress/up.sh
 #    - The CLI prints a VERDICT line, then the report framed between
 #      untrusted-data markers.
 scripts/make-fixture.sh
-REVIEW_EGRESS=1 REVIEW_MODEL="Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4" \
+REVIEW_EGRESS=1 REVIEW_MODEL="minimax/MiniMax-M4" \
   scripts/review.sh ./test-fixture "What does this project do? Any suspicious agent config?"
 # 4. Build the MCP server
 cd mcp && npm install && npm run build && cd ..
