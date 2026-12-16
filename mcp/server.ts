@@ -70,7 +70,8 @@ function buildSlimProviderConfig(
   const baseUrl = String(entry.baseUrl ?? "");
   let host = "";
   try {
-    host = new URL(baseUrl).hostname;
+    // URL.hostname keeps brackets for IPv6 literals; squid dst ACLs want the bare address.
+    host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "");
   } catch {
     /* validated below only when egress needs it */
   }
@@ -82,12 +83,12 @@ function buildSlimProviderConfig(
 // host, then hot-reload squid. Sentinel lines keep files non-empty.
 async function applyEgressAllowlist(host: string, extraDomains: string[] = []): Promise<void> {
   if (!host) throw new Error(`provider baseUrl host is empty; cannot build egress allowlist`);
-  const ipLike = isIP(host) !== 0;
-  const domains = ["invalid.", ...(ipLike ? [] : [host]), ...extraDomains];
-  await writeFile(join(ALLOW_DIR, "allow-domains.txt"), domains.join("\n") + "\n");
+  const ipVersion = isIP(host);
+  const domains = ["invalid.", ...(ipVersion !== 0 ? [] : [host]), ...extraDomains];
+  await writeFile(join(ALLOW_DIR, "allow-domains.txt"), domains.filter(Boolean).join("\n") + "\n");
   await writeFile(
     join(ALLOW_DIR, "allow-nets.txt"),
-    ipLike ? `0.0.0.0/32\n${host}/32\n` : "0.0.0.0/32\n",
+    ipVersion !== 0 ? `0.0.0.0/32\n${host}/${ipVersion === 6 ? 128 : 32}\n` : "0.0.0.0/32\n",
   );
   await run("docker", ["exec", SQUID_CONTAINER, "squid", "-k", "reconfigure"]);
 }
@@ -324,15 +325,6 @@ server.registerTool(
           isError: true,
           content: [{ type: "text", text: `Sandbox run failed: ${String(err).slice(0, 500)}\nContainer stderr:\n${frameReport(stderr.slice(-2000))}` }],
         };
-      } finally {
-        if (EGRESS) {
-          // Reset the allowlist so a stale host is never reachable by later runs.
-          await withEgressLock(async () => {
-            await writeFile(join(ALLOW_DIR, "allow-domains.txt"), "invalid.\n").catch(() => {});
-            await writeFile(join(ALLOW_DIR, "allow-nets.txt"), "0.0.0.0/32\n").catch(() => {});
-            await run("docker", ["exec", SQUID_CONTAINER, "squid", "-k", "reconfigure"]).catch(() => {});
-          });
-        }
       }
 
       const reportStat = await lstat(join(outDir, "report.md")).catch(() => null);
@@ -352,6 +344,16 @@ server.registerTool(
       }
       return { content: [{ type: "text", text: frameReport(report) }] };
     } finally {
+      // Reset the allowlist on EVERY exit path (including an applyEgressAllowlist
+      // failure that returns before the container runs) so a widened allowlist
+      // never stays live.
+      if (EGRESS) {
+        await withEgressLock(async () => {
+          await writeFile(join(ALLOW_DIR, "allow-domains.txt"), "invalid.\n").catch(() => {});
+          await writeFile(join(ALLOW_DIR, "allow-nets.txt"), "0.0.0.0/32\n").catch(() => {});
+          await run("docker", ["exec", SQUID_CONTAINER, "squid", "-k", "reconfigure"]).catch(() => {});
+        });
+      }
       await rm(work, { recursive: true, force: true });
     }
   },
