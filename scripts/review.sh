@@ -40,7 +40,7 @@ if [ "$EGRESS" = "1" ]; then
   if [ "$STAGE" = "build" ]; then
     EXTRA_DOMAINS=$(printf '%s\n' ${REVIEW_BUILD_REGISTRIES:-registry.npmjs.org} | tr ',' '\n')
   fi
-  if [ -n "$(python3 -c "import ipaddress,sys; ipaddress.ip_address(sys.argv[1])" "$HOST" 2>/dev/null)" ]; then
+  if python3 -c "import ipaddress,sys; ipaddress.ip_address(sys.argv[1])" "$HOST" 2>/dev/null; then
     printf '0.0.0.0/32\n%s/32\n' "$HOST" > "$ALLOW_DIR/allow-nets.txt"
     { printf 'invalid.\n'; printf '%s\n' "$EXTRA_DOMAINS"; } > "$ALLOW_DIR/allow-domains.txt"
   else
@@ -70,7 +70,7 @@ printf '%s\n\nRepository: %s\n\nRequest: %s\n' "$PRE" "$REPO" "$QUESTION" > "$WO
 mkdir -p "$WORK/out"
 chmod 777 "$WORK/out"
 
-timeout "${REVIEW_TIMEOUT:-900}" docker run --rm \
+if ! timeout "${REVIEW_TIMEOUT:-900}" docker run --rm \
   --memory "$MEMORY" --pids-limit 128 \
   --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
   --tmpfs "/tmp:rw,size=$TMPFS_SIZE" \
@@ -83,7 +83,11 @@ timeout "${REVIEW_TIMEOUT:-900}" docker run --rm \
   ${PROXY_ARGS[@]+"${PROXY_ARGS[@]}"} \
   --env-file "$WORK/env" \
   -e "REVIEW_MODEL=$MODEL" \
-  "$IMAGE"
+  "$IMAGE"; then
+  echo "sandbox run failed; container stderr:" >&2
+  tail -c 2000 "$WORK/out/stderr.log" >&2 2>/dev/null || true
+  exit 1
+fi
 
 echo "===== REPORT ====="
 # Do not follow a symlink planted at report.md by build-stage code (B-04).
