@@ -42,7 +42,7 @@ findings` section from the preamble. The reviewer also states it did **not** exe
 Notes:
 - The README's warning that localhost providers are unreachable from the container is
   borne out: the given provider (`Qwen3_8-Flash-Next-Q4`) resolves to a LAN IP
-  (`http://192.168.84.62:8081/v1`) in `~/.pi/agent/models.json` and worked over the
+  (`http://<LAN-LLM-PROXY>:8081/v1`) in `~/.pi/agent/models.json` and worked over the
   default `bridge` network. Localhost-based providers in the same file would not.
 - `~/.pi/agent/models.json` is mounted read-only into the container (by design,
   acknowledged in the README config table).
