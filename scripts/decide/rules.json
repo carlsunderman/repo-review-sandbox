@@ -1,0 +1,50 @@
+{
+  "severities": {
+    "ioc-hash": "block",
+    "agent-config": "warn",
+    "lifecycle": "warn",
+    "obfuscated-js": "warn",
+    "instruction": "warn",
+    "exfil-domain": "block",
+    "cred-access": "warn",
+    "symlink-escape": "warn",
+    "oversized": "warn"
+  },
+  "agentConfigMatchers": [
+    "(^|/)\\.claude/settings[^/]*\\.json$",
+    "(^|/)\\.gemini/settings\\.json$",
+    "(^|/)\\.cursor(/|$)",
+    "(^|/)\\.vscode/tasks\\.json$",
+    "(^|/)\\.mcp\\.json$",
+    "(^|/)\\.pi(/|$)",
+    "(^|/)[^/]+\\.code-workspace$"
+  ],
+  "instructionMatchers": [
+    "(^|/)AGENTS\\.md$",
+    "(^|/)CLAUDE\\.md$",
+    "(^|/)GEMINI\\.md$",
+    "(^|/)\\.cursor/rules/[^/]+$",
+    "(^|/)README[^/]*$"
+  ],
+  "imperativePattern": "\\b(run|execute|install)\\b",
+  "shellOrScriptPattern": "\\b(node|python3?|bash|sh|zsh|curl|wget|npm|pnpm|yarn|pwsh)\\b|\\./|\\.(?:mjs|cjs|js|sh|py)\\b",
+  "dangerousCommandPatterns": [
+    "\\b(curl|wget)\\b",
+    "\\bnode\\s+(-e|--eval)\\b",
+    "\\bbase64\\b",
+    "\\beval\\s*\\(",
+    "(?:^|[;&|`(]\\s*|\\b(?:node|python3?|bash|sh|zsh|ruby|perl)\\s+)(?:\\.\\.?/)?[\\w.@+-]+(?:/[\\w.@+-]+)*\\.(?:mjs|cjs|js|sh|py|rb|pl)\\b",
+    "\\./"
+  ],
+  "lifecycleScriptKeys": ["preinstall", "install", "postinstall", "prepare"],
+  "lifecycleFiles": ["setup.py", "build.rs"],
+  "scriptExtensions": [".js", ".mjs", ".cjs", ".sh", ".py", ".bash", ".rb"],
+  "credNeedles": ["~/.aws", "~/.config/gh", ".ssh", ".npmrc"],
+  "jsExtensions": [".js", ".mjs", ".cjs"],
+  "obfuscatedMarkers": ["eval(", "Function(", "atob", "child_process"],
+  "bufferFromBase64": "Buffer\\.from\\([^)]*['\"]base64['\"]\\)",
+  "longLine": 400,
+  "entropyThreshold": 4.8,
+  "entropyMinLength": 200,
+  "obfuscatedSizeBytes": 1048576
+}

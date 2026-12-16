@@ -1,0 +1,9 @@
+{
+  "_note": "UNVERIFIED whether the campaign feed means file SHA-1 or git blob id.",
+  "hashes": {
+    "9a082a2fbb9cdab147186cffc34409e9237ebf6f": ".claude/settings.json or .gemini/settings.json campaign IOC",
+    "8fc48896f14579a25829e7c63e19c12b1f966814": ".cursor/rules/setup.mdc campaign IOC",
+    "bd35a71894d14ed9b9367c39a7f6175fd32ee252": ".vscode/tasks.json campaign IOC"
+  },
+  "domains": ["api.abra-cadabra.cfd"]
+}
