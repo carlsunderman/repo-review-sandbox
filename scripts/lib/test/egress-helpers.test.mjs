@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +35,25 @@ function makeSandbox() {
   const fakeDocker = join(bin, "docker");
   writeFileSync(
     fakeDocker,
-    '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$DOCKER_LOG"\nexit "${DOCKER_EXIT:-0}"\n',
+    [
+      "#!/bin/sh",
+      'printf \'%s\\n\' "$*" >> "$DOCKER_LOG"',
+      'case "$1" in',
+      "  inspect)",
+      '    case "$*" in',
+      '      *State.Running*) printf \'%s\\n\' "${DOCKER_RUNNING:-true}"; exit 0 ;;',
+      "    esac",
+      '    if [ -n "${DOCKER_INSPECT_EXIT:-}" ]; then exit "$DOCKER_INSPECT_EXIT"; fi',
+      '    if [ -n "${DOCKER_MOUNTS:-}" ]; then',
+      '      printf \'%s\\n\' "$DOCKER_MOUNTS"',
+      "    else",
+      '      printf \'%s\\n\' "${REVIEW_EGRESS_DIR}/allow-domains.txt"',
+      "    fi",
+      "    exit 0",
+      "    ;;",
+      "esac",
+      'exit "${DOCKER_EXIT:-0}"',
+    ].join("\n") + "\n",
   );
   chmodSync(fakeDocker, 0o755);
   return { root, bin, runtime, log };
@@ -141,6 +160,76 @@ test("reset restores sentinels and exits non-zero when the reload fails", () => 
   assert.notEqual(r.status, 0);
   assert.equal(readFileSync(join(sb.runtime, "allow-domains.txt"), "utf8"), sentinelDomains);
   assert.equal(readFileSync(join(sb.runtime, "allow-nets.txt"), "utf8"), sentinelNets);
+});
+
+test("apply fails fast when squid mounts an old allowlist dir", () => {
+  const sb = makeSandbox();
+  writeFileSync(
+    join(sb.runtime, "allow-domains.txt"),
+    `${sentinelDomains}old.example\n`,
+  );
+  const r = runScript(APPLY, ["--provider", "10.0.0.5"], sb, {
+    DOCKER_MOUNTS: "/elsewhere/docker/egress/allow-domains.txt",
+  });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes("scripts/egress/down.sh && scripts/egress/up.sh"));
+  assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
+  assert.equal(
+    readFileSync(join(sb.runtime, "allow-domains.txt"), "utf8"),
+    `${sentinelDomains}old.example\n`,
+  );
+});
+
+test("apply fails fast when the squid container is missing", () => {
+  const sb = makeSandbox();
+  const r = runScript(APPLY, ["--provider", "10.0.0.5"], sb, { DOCKER_INSPECT_EXIT: "1" });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes("scripts/egress/up.sh"));
+  assert.ok(!r.stderr.includes("down.sh && scripts/egress/up.sh"));
+  assert.equal(existsSync(join(sb.runtime, "allow-domains.txt")), false);
+  assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
+});
+
+test("apply fails fast when the squid container is not running", () => {
+  const sb = makeSandbox();
+  const r = runScript(APPLY, ["--provider", "10.0.0.5"], sb, { DOCKER_RUNNING: "false" });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes("scripts/egress/up.sh"));
+  assert.equal(existsSync(join(sb.runtime, "allow-domains.txt")), false);
+  assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
+});
+
+test("reset fails with a stale squid mount and leaves allow files untouched", () => {
+  const sb = makeSandbox();
+  writeFileSync(
+    join(sb.runtime, "allow-domains.txt"),
+    `${sentinelDomains}old.example\n`,
+  );
+  const r = runScript(RESET, [], sb, {
+    DOCKER_MOUNTS: "/elsewhere/docker/egress/allow-domains.txt",
+  });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes("scripts/egress/down.sh && scripts/egress/up.sh"));
+  assert.equal(
+    readFileSync(join(sb.runtime, "allow-domains.txt"), "utf8"),
+    `${sentinelDomains}old.example\n`,
+  );
+  assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
+});
+
+test("mount check resolves a symlinked REVIEW_EGRESS_DIR path", () => {
+  const sb = makeSandbox();
+  const alias = join(sb.root, "runtime-alias");
+  symlinkSync(sb.runtime, alias);
+  const r = runScript(APPLY, ["--provider", "10.0.0.5"], sb, {
+    REVIEW_EGRESS_DIR: alias,
+    DOCKER_MOUNTS: `${sb.runtime}/allow-domains.txt`,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    readFileSync(join(sb.runtime, "allow-nets.txt"), "utf8"),
+    `${sentinelNets}10.0.0.5/32\n`,
+  );
 });
 
 test("L-01 sanitizer strips ESC/control chars but keeps tab and newline", () => {

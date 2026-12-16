@@ -246,3 +246,42 @@
   mounts keep the same inode. A provider on a non-standard port needs its
   port added to `Safe_ports` in `squid.conf` (commented example).
 
+
+## [D-11] Activate the operator provider port in the squid port seal
+- **Date:** 2026-12-16
+- **Context:** First production use of the sealed egress (round-4 fixes) 403'd
+  every request: REVIEW_MODEL points at `http://192.168.84.62:8081` (LAN
+  llama.cpp), while the M-06 seal allowed only Safe_ports 80/443 and CONNECT
+  to SSL_ports 443. pi tunnels through the proxy with CONNECT even for plain
+  HTTP, so the port must appear on both ACLs.
+- **Decision:** Enabled `acl SSL_ports port 8081` and `acl Safe_ports port
+  8081` in `docker/egress/squid.conf` with an explanatory comment. The port
+  allowance is inert unless the destination IP is also in the per-run
+  allow-nets, so the seal semantics are unchanged for everything else.
+- **Alternatives Considered:**
+  1. Template the conf per-run from an env var — rejected: squid.conf is a
+     read-only bind mount and templating adds a second config path for one
+     operator-specific value.
+  2. Move the provider to 443 behind a reverse proxy — rejected: extra host
+     infrastructure for no security gain at this stage.
+- **Consequences:** Operator-specific value lives in a tracked file; changing
+  providers with non-standard ports now requires editing squid.conf +
+  `squid -k reconfigure` (documented in the file header).
+
+## [D-12] Stale squid container guard in the egress helpers
+- **Date:** 2026-12-16
+- **Context:** A squid container started before D-10 kept mounting the old
+  worktree allow files. apply.sh wrote the runtime dir and reloaded squid with
+  exit 0, but squid reloaded the stale mounts — every request 403'd while the
+  tooling believed the seal was updated (silent staleness).
+- **Decision:** apply.sh and reset.sh now verify via `docker inspect` that the
+  running squid container mounts `$REVIEW_EGRESS_DIR` before writing anything,
+  and fail with a message naming `down.sh && up.sh` as the fix.
+- **Alternatives Considered:**
+  1. Have apply.sh recreate the container automatically — rejected: entry
+     points should not silently restart long-lived infrastructure.
+  2. Accept and document — rejected: the failure mode is silent, which is the
+     exact anti-pattern D-10 removed for reload failures.
+- **Consequences:** One extra `docker inspect` per apply/reset. Recreating
+  squid after up.sh changes remains a manual operator step, but it now fails
+  loudly instead of silently.
