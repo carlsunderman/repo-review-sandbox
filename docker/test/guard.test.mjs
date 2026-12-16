@@ -114,6 +114,30 @@ test("blocks a path that cannot be resolved through symlinks", () => {
 	});
 });
 
+// The server-computed scan results are readable at one exact path.
+test("allows the exact /findings.json path", () => {
+	assert.deepEqual(checkPath("/findings.json", opts), {
+		allowed: true,
+		resolved: "/findings.json",
+	});
+});
+
+test("allows /findings.json through the at-prefix and file:// forms", () => {
+	assert.equal(checkPath("@/findings.json", opts).allowed, true);
+	assert.equal(checkPath("file:///findings.json", opts).allowed, true);
+});
+
+test("blocks dot-segment trickery below /findings.json", () => {
+	assert.equal(checkPath("/findings.json/../etc/passwd", opts).allowed, false);
+	assert.equal(checkPath("/findings.json/./x", opts).allowed, false);
+});
+
+test("blocks prefix lookalikes of /findings.json", () => {
+	assert.equal(checkPath("/findings.json.bak", opts).allowed, false);
+	assert.equal(checkPath("/findings.json/x", opts).allowed, false);
+	assert.equal(checkPath("/findings.jsonx", opts).allowed, false);
+});
+
 // Default export: unchanged pi wiring, plus the rewrite.
 function handler() {
 	let registered;

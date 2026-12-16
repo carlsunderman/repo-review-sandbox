@@ -11,6 +11,10 @@ import { realpathSync as nodeRealpathSync } from "node:fs";
 const ROOTS = ["/repo", "/tmp/work"];
 const CWD = process.env.REVIEW_STAGE === "build" ? "/tmp/work" : "/repo";
 
+// Server-computed scan results, bind-mounted read-only by mcp/server.ts in both
+// stages. Exact match only: no subpaths, no prefix lookalikes.
+const FINDINGS_FILE = "/findings.json";
+
 // Same set pi strips in utils/paths.js normalizePath (plus U+1680/U+200B).
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200B\u202F\u205F\u3000]/g;
 
@@ -78,6 +82,7 @@ export function checkPath(raw, { roots, cwd, home, realpathSync }) {
 	} catch {
 		return { allowed: false, resolved: null };
 	}
+	if (abs === FINDINGS_FILE) return { allowed: true, resolved: abs };
 	const resolved = confine(abs, realpathSync);
 	if (resolved === null) return { allowed: false, resolved: null };
 	// Compare against the roots as given and as realpaths, so a symlinked root
