@@ -3,7 +3,7 @@
 FROM node:22-bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ripgrep ca-certificates \
+    && apt-get install -y --no-install-recommends bash git ripgrep ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Pin the reviewer's own supply chain (defender tooling is inside the trust

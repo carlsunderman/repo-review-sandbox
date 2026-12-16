@@ -76,8 +76,15 @@ cd mcp && npm install && npm run build && cd ..
 | `REVIEW_IMAGE` | `repo-review-sandbox:latest` | Reviewer image |
 | `REVIEW_MODEL` | **required** | `provider/model` for the reviewer. Providers on `localhost` are unreachable from the container — use a LAN-IP or cloud endpoint. |
 | `REVIEW_NETWORK` | `bridge` | Docker network (used when `REVIEW_EGRESS` is off) |
+| `REVIEW_ALLOW_BUILD` | `0` | Operator gate: must be `1` for callers to request `stage=build` (repo code executes in that stage; the reviewing agent must not be able to opt itself in). |
 | `REVIEW_EGRESS` | `0` | Set to `1` to seal egress: review container joins an `--internal` network whose only exit is a squid proxy allowlisting exactly the chosen provider's `baseUrl` host (auto-derived per run, reset to deny-all after). Run `scripts/egress/up.sh` first; `scripts/egress/down.sh` to tear down. |
 | `REVIEW_PI_MODELS_FILE` | `~/.pi/agent/models.json` | **Source** provider config. Only the provider named by `REVIEW_MODEL` is extracted into a generated single-provider config; the API key is passed via `docker --env-file` (temp file, mode 600), never mounted in the clear and never in host `ps`. |
+
+Build stage (`stage: "build"`, requires operator `REVIEW_ALLOW_BUILD=1`):
+bash + writable `/tmp/work`, repo scripts/tests actually run — controlled
+detonation. The provider key is scrubbed from the process environment
+(`env -u`) but remains readable in the container's models.json by repo code;
+keep egress sealed for build runs and use a low-limit key for this tool.
 
 Egress sealing (decision-log D-05): with `REVIEW_EGRESS=1` the container has
 no route off the host except through squid, and squid only forwards to the one

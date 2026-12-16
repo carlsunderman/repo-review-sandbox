@@ -35,10 +35,10 @@
 - Verify: one review launched from each host tool.
 
 ### M4 — Opt-in build/test stage (Phase 4)
-- `stage="build"` param: writable tmpfs workdir, registry.npmjs.org added to
-  egress allowlist, still no credentials mounted.
-- Verify: build stage on a small npm repo runs tests; env dump shows no
-  host secrets.
+- DONE 2026-12-15 (e05bbc3): `stage: "static"|"build"`; writable /tmp/work
+  (tmpfs 2g), bash enabled, registry added to egress allowlist in build mode.
+- Verified: `npm test` ran in sandbox through sealed network; static
+  regression green. Review round: [[t17b-buildstage]], [[t18b-buildstage]].
 
 ## Design Decisions
 Recorded in [[decision-log]] (D-01 CLI runner, D-02 MCP transport,

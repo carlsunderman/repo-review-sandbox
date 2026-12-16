@@ -46,6 +46,38 @@
   provider. The guard is a pi-extension runtime asset (@ts-nocheck, no
   imports) so it resolves without a node_modules tree in the container.
 
+
+## [D-06] Build-stage hardening round (t17b/t18b findings)
+- **Date:** 2026-12-16
+- **Context:** Round-2 herdr reviews of Phase 4 (docs/reviews/t17b-buildstage.md,
+  t18b-buildstage.md). Key findings: repo code could read the provider key
+  from the environment (B-01); the requesting agent could self-escalate into
+  build stage (B-02); guard prefix check bypassable via `..` (B-03); CLI
+  printed reports through symlinks and always used the static preamble
+  (B-04); image lacked bash; tmpfs size == memory limit.
+- **Decision:**
+  - entrypoint substitutes the literal key into models.json then
+    `exec env -u REVIEW_API_KEY pi` — pi's bash children no longer inherit
+    the key (verified with a fake-pi env dump: count 0). The key remains
+    readable via the container's models.json file; acceptable because build
+    stage is controlled detonation and sealed egress limits where it can go.
+  - `REVIEW_ALLOW_BUILD=1` operator gate on the server process; the tool
+    description now states build-stage properties honestly.
+  - repo-guard normalizes `.`/`..` against the tool cwd before the prefix
+    test.
+  - review.sh: per-stage preamble, refuse symlinked report.md, 64 KiB report
+    cap (server too), memory 4g for build (tmpfs 2g charged to cgroup).
+  - egress allowlist apply/reset serialized with an in-process lock.
+- **Accepted residual risk (documented, not fixed):**
+  - Registry allowlist admits any published package + lifecycle scripts
+    (B-05) — inherent to "run the tests".
+  - Shared allowlist file: concurrent runs from separate processes (CLI +
+    server) can still interleave; in-process lock covers the common case
+    (B-06).
+  - Build-stage code can rewrite guard/models.json in its own HOME — same
+    uid; guard is a static-stage boundary, not a build-stage one (B-07).
+  - `cp -a` keeps absolute symlinks pointing outside /tmp/work (t18).
+
 ## [D-05] Egress sealing via internal Docker network + squid allowlist proxy
 - **Date:** 2026-12-15
 - **Context:** t17 F-04: default bridge gave the review container LAN +

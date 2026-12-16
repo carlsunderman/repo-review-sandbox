@@ -5,11 +5,26 @@
   (`mcp/server.ts`), build + smoke scripts, README, planning docs. Committed.
 
 ## Next
-1. Register in `~/.pi/agent/mcp.json` (additive edit to live config — confirm
-   with user) WITH env `REVIEW_MODEL=Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4`
-   (now required — single-provider config, D-04) and optionally
-   `REVIEW_EGRESS=1` (squid must be up: `scripts/egress/up.sh`).
-2. Phase 4: opt-in build/test stage.
+- Nothing blocking. Ideas: flip REVIEW_EGRESS default to 1 once squid feels
+  stable; per-repo review presets; GitHub-URL clone auth for private repos
+  (currently clone runs with host git credentials — public URLs only in
+  practice; see t18 round-1 note).
+
+## Phase 4 review round + hardening 2026-12-16
+- t17b/t18b findings fixed (D-06): key scrubbed from env (`env -u`, verified
+  ENVKEYCOUNT=0 via fake-pi), `REVIEW_ALLOW_BUILD` operator gate, guard
+  `..`-normalization, bash added to image, build memory 4g, CLI per-stage
+  preamble + symlink-safe report read, 64 KiB report cap, egress lock.
+- Registration final: env = REVIEW_MODEL + REVIEW_EGRESS=1 +
+  REVIEW_ALLOW_BUILD=1.
+
+## Registered + Phase 4 2026-12-15
+- `repo-review` registered in `~/.pi/agent/mcp.json` (backup:
+  `mcp.json.bak.pre-repo-review`) with REVIEW_MODEL + REVIEW_EGRESS=1.
+  Active after /reload or new session.
+- Phase 4 build stage (e05bbc3): bash + writable /tmp/work + registry
+  allowlist; both stages e2e-verified. Review round t17b/t18b in
+  docs/reviews/.
 
 ## Egress sealing 2026-12-15 (Phase 2, D-05)
 - `scripts/egress/up.sh|down.sh`; squid on `--internal` network; per-run

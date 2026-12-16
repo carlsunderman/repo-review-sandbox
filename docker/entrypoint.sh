@@ -34,5 +34,12 @@ if [ -n "${REVIEW_MODEL:-}" ]; then
   set -- "$@" --model "$REVIEW_MODEL"
 fi
 
+# Move the provider key out of the process environment: substitute the literal
+# into models.json, then drop the variable. pi's bash tool copies process.env
+# to child shells, and in build stage those children run attacker code (B-01).
+if [ -n "${REVIEW_API_KEY:-}" ]; then
+  node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],fs.readFileSync(process.argv[1],"utf8").replaceAll("$REVIEW_API_KEY",process.env.REVIEW_API_KEY))' "$HOME/.pi/agent/models.json"
+fi
+
 # exec so pi is PID 1 and receives SIGTERM from `docker stop`/timeouts.
-exec pi "$@" > /out/report.md 2>/out/stderr.log
+exec env -u REVIEW_API_KEY pi "$@" > /out/report.md 2>/out/stderr.log

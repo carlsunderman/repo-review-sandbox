@@ -7,10 +7,23 @@
 // /tmp/work is the build-stage workspace; empty during static reviews, so
 // allowing it unconditionally costs nothing.
 const ROOTS = ["/repo", "/tmp/work"];
+const CWD = process.env.REVIEW_STAGE === "build" ? "/tmp/work" : "/repo";
+
+// Collapse . and .. segments against the tool cwd before the prefix test;
+// pi resolves relative paths the same way (path-utils resolveToCwd).
+function normalize(p) {
+	const combined = p.startsWith("/") ? p : CWD + "/" + p;
+	const out = [];
+	for (const seg of combined.split("/")) {
+		if (!seg || seg === ".") continue;
+		if (seg === "..") out.pop();
+		else out.push(seg);
+	}
+	return "/" + out.join("/");
+}
 
 function withinRepo(p) {
-	if (!p.startsWith("/")) return true; // relative paths resolve against cwd
-	const abs = "/" + p.replace(/^\/+/, "").split("/").filter(Boolean).join("/");
+	const abs = normalize(p);
 	return ROOTS.some((r) => abs === r || abs.startsWith(r + "/"));
 }
 
