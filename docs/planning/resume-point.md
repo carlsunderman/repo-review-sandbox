@@ -7,8 +7,15 @@
 ## Next
 1. Register in `~/.pi/agent/mcp.json` (additive edit to live config — confirm
    with user) WITH env `REVIEW_MODEL=Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4`
-   (now required — single-provider config, D-04).
-2. Phase 2: egress-proxy network (see [[master-plan]] M2).
+   (now required — single-provider config, D-04) and optionally
+   `REVIEW_EGRESS=1` (squid must be up: `scripts/egress/up.sh`).
+2. Phase 4: opt-in build/test stage.
+
+## Egress sealing 2026-12-15 (Phase 2, D-05)
+- `scripts/egress/up.sh|down.sh`; squid on `--internal` network; per-run
+  allowlist from provider baseUrl; opt-in `REVIEW_EGRESS=1`.
+- Verified: direct egress = network unreachable; sentinel = 403;
+  allowlisted = 200; full e2e review through proxy = report OK.
 
 ## F-02 + path scoping 2026-12-15
 - Single-provider models.json generated per call; key via `--env-file` (600).

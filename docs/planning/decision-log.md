@@ -46,6 +46,28 @@
   provider. The guard is a pi-extension runtime asset (@ts-nocheck, no
   imports) so it resolves without a node_modules tree in the container.
 
+## [D-05] Egress sealing via internal Docker network + squid allowlist proxy
+- **Date:** 2026-12-15
+- **Context:** t17 F-04: default bridge gave the review container LAN +
+  internet egress; inference traffic is the only legitimate exit.
+- **Decision:** `scripts/egress/up.sh` creates an `--internal` Docker network
+  (no external route) plus a squid container bridged out; squid's allowlist
+  files are rewritten per run from the chosen provider's `baseUrl` host
+  (dstdomain for names, dst CIDR for IPs) and hot-reloaded with
+  `squid -k reconfigure`. The review container joins only the internal
+  network and gets `HTTP(S)_PROXY` + `NODE_USE_ENV_PROXY=1` + `NO_PROXY=`.
+  Opt-in via `REVIEW_EGRESS=1`; allowlist resets to sentinel after each run.
+- **Alternatives Consider:**
+  1. iptables owner rules — root-required, fragile under WSL/Docker updates.
+  2. MITM proxy — unnecessary; allowlisting by CONNECT/absolute-URI host
+     needs no cert injection.
+- **Consequences:** Requires Node >= 22.16/24 in the image for fetch proxy
+  support (verified: node 22.24). curl bypasses proxies for IP targets even
+  with empty NO_PROXY (curl quirk; undici does not — verified e2e against
+  the IP-based LAN provider). Squid config needs quoted file paths for `dst`
+  ACLs. Cloud providers work unchanged: their hostname lands in
+  allow-domains.txt automatically.
+
 ## [D-03] Bridge network now, proxy-allowlisted egress in Phase 2
 - **Date:** 2026-12-14
 - **Context:** Container must reach the LLM proxy (LAN IP) but should not reach

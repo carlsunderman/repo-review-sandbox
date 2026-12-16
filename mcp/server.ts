@@ -4,6 +4,7 @@
 // ephemeral Docker container, returns the report as untrusted data.
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,12 @@ const MODES_FILE =
 const CLONE_TIMEOUT_SECONDS = 300;
 const GUARD_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "docker", "repo-guard.ts");
 
+// Phase 2 egress allowlist (scripts/egress/up.sh must have been run).
+const EGRESS = process.env.REVIEW_EGRESS === "1";
+const EGRESS_NETWORK = process.env.REVIEW_EGRESS_NETWORK ?? "repo-review-egress";
+const SQUID_CONTAINER = process.env.REVIEW_SQUID_CONTAINER ?? "repo-review-squid";
+const ALLOW_DIR = join(dirname(GUARD_FILE), "egress");
+
 type ProviderEntry = Record<string, unknown> & { apiKey?: string };
 
 // F-02: the reviewer must not see unrelated provider credentials. Extract the
@@ -32,7 +39,7 @@ type ProviderEntry = Record<string, unknown> & { apiKey?: string };
 function buildSlimProviderConfig(
   full: { providers?: Record<string, ProviderEntry> },
   providerName: string,
-): { config: string; apiKey: string } {
+): { config: string; apiKey: string; host: string } {
   const entry = full.providers?.[providerName];
   if (!entry) {
     const available = Object.keys(full.providers ?? {}).join(", ");
@@ -47,8 +54,31 @@ function buildSlimProviderConfig(
     apiKey = execFileSync(raw.slice(1), { shell: true, encoding: "utf8" }).trim();
   }
   if (!apiKey) throw new Error(`provider ${JSON.stringify(providerName)} has no apiKey`);
+  const baseUrl = String(entry.baseUrl ?? "");
+  let host = "";
+  try {
+    host = new URL(baseUrl).hostname;
+  } catch {
+    /* validated below only when egress needs it */
+  }
   const slim = { providers: { [providerName]: { ...entry, apiKey: "$REVIEW_API_KEY" } } };
-  return { config: JSON.stringify(slim, null, 1), apiKey };
+  return { config: JSON.stringify(slim, null, 1), apiKey, host };
+}
+
+// Egress mode: rewrite the squid allowlist to exactly this run's provider
+// host, then hot-reload squid. Sentinel lines keep files non-empty.
+async function applyEgressAllowlist(host: string): Promise<void> {
+  if (!host) throw new Error(`provider baseUrl host is empty; cannot build egress allowlist`);
+  const ipLike = isIP(host) !== 0;
+  await writeFile(
+    join(ALLOW_DIR, "allow-domains.txt"),
+    ipLike ? "invalid.\n" : `invalid.\n${host}\n`,
+  );
+  await writeFile(
+    join(ALLOW_DIR, "allow-nets.txt"),
+    ipLike ? `0.0.0.0/32\n${host}/32\n` : "0.0.0.0/32\n",
+  );
+  await run("docker", ["exec", SQUID_CONTAINER, "squid", "-k", "reconfigure"]);
 }
 
 const PREAMBLE = [
@@ -163,7 +193,7 @@ server.registerTool(
       );
       await mkdir(outDir);
 
-      let slim: { config: string; apiKey: string };
+      let slim: { config: string; apiKey: string; host: string };
       try {
         slim = buildSlimProviderConfig(
           JSON.parse(await readFile(MODES_FILE, "utf8")) as { providers?: Record<string, ProviderEntry> },
@@ -176,6 +206,17 @@ server.registerTool(
       const envFile = join(work, "env");
       await writeFile(providerFile, slim.config, { mode: 0o600 });
       await writeFile(envFile, `REVIEW_API_KEY=${slim.apiKey}\n`, { mode: 0o600 });
+
+      if (EGRESS) {
+        try {
+          await applyEgressAllowlist(slim.host);
+        } catch (err) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: `Egress proxy setup failed (run scripts/egress/up.sh?): ${String(err).slice(0, 400)}` }],
+          };
+        }
+      }
 
       // Clone without running repo-supplied hooks, without submodules, and
       // without prompting for credentials on the host.
@@ -208,9 +249,18 @@ server.registerTool(
         "-v", `${GUARD_FILE}:/pi-config/repo-guard.ts:ro`,
         "-v", `${outDir}:/out`,
         "-v", `${questionFile}:/question.txt:ro`,
-        "--network", NETWORK,
+        "--network", EGRESS ? EGRESS_NETWORK : NETWORK,
         "--env-file", envFile,
         "-e", `REVIEW_MODEL=${modelSpec}`,
+        // Node >= 22.16 / 24: global fetch honors HTTP(S)_PROXY with this flag.
+        ...(EGRESS
+          ? [
+              "-e", "NODE_USE_ENV_PROXY=1",
+              "-e", `HTTP_PROXY=http://${SQUID_CONTAINER}:3128`,
+              "-e", `HTTPS_PROXY=http://${SQUID_CONTAINER}:3128`,
+              "-e", "NO_PROXY=",
+            ]
+          : []),
         "--label", "repo-review-sandbox=1",
         IMAGE,
       ];
@@ -223,6 +273,13 @@ server.registerTool(
           isError: true,
           content: [{ type: "text", text: `Sandbox run failed: ${String(err).slice(0, 500)}\nContainer stderr:\n${frameReport(stderr.slice(-2000))}` }],
         };
+      } finally {
+        if (EGRESS) {
+          // Reset the allowlist so a stale host is never reachable by later runs.
+          await writeFile(join(ALLOW_DIR, "allow-domains.txt"), "invalid.\n").catch(() => {});
+          await writeFile(join(ALLOW_DIR, "allow-nets.txt"), "0.0.0.0/32\n").catch(() => {});
+          await run("docker", ["exec", SQUID_CONTAINER, "squid", "-k", "reconfigure"]).catch(() => {});
+        }
       }
 
       const reportStat = await lstat(join(outDir, "report.md")).catch(() => null);

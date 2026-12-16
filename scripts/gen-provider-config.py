@@ -33,6 +33,7 @@ def main() -> None:
     ap.add_argument("--config", required=True, help="source pi models.json")
     ap.add_argument("--spec", required=True, help="provider/model")
     ap.add_argument("--out", required=True, help="generated single-provider models.json")
+    ap.add_argument("--host-out", help="write the provider baseUrl host here (for the egress allowlist)")
     a = ap.parse_args()
 
     slash = a.spec.find("/")
@@ -49,6 +50,14 @@ def main() -> None:
     key = resolve_key(str(entry.get("apiKey", "")))
     if not key:
         sys.exit(f"provider {provider!r} has no apiKey")
+
+    if a.host_out:
+        from urllib.parse import urlparse
+        host = urlparse(str(entry.get("baseUrl", ""))).hostname
+        if not host:
+            sys.exit(f"provider {provider!r} has no parsable baseUrl host for the egress allowlist")
+        with open(a.host_out, "w", encoding="utf-8") as f:
+            f.write(host + "\n")
 
     slim = {"providers": {provider: {**entry, "apiKey": "$REVIEW_API_KEY"}}}
     with open(a.out, "w", encoding="utf-8") as f:

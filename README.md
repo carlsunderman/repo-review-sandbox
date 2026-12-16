@@ -75,8 +75,15 @@ cd mcp && npm install && npm run build && cd ..
 |---|---|---|
 | `REVIEW_IMAGE` | `repo-review-sandbox:latest` | Reviewer image |
 | `REVIEW_MODEL` | **required** | `provider/model` for the reviewer. Providers on `localhost` are unreachable from the container — use a LAN-IP or cloud endpoint. |
-| `REVIEW_NETWORK` | `bridge` | Docker network. Set to a proxy-backed network for egress allowlisting (Phase 2) |
+| `REVIEW_NETWORK` | `bridge` | Docker network (used when `REVIEW_EGRESS` is off) |
+| `REVIEW_EGRESS` | `0` | Set to `1` to seal egress: review container joins an `--internal` network whose only exit is a squid proxy allowlisting exactly the chosen provider's `baseUrl` host (auto-derived per run, reset to deny-all after). Run `scripts/egress/up.sh` first; `scripts/egress/down.sh` to tear down. |
 | `REVIEW_PI_MODELS_FILE` | `~/.pi/agent/models.json` | **Source** provider config. Only the provider named by `REVIEW_MODEL` is extracted into a generated single-provider config; the API key is passed via `docker --env-file` (temp file, mode 600), never mounted in the clear and never in host `ps`. |
+
+Egress sealing (decision-log D-05): with `REVIEW_EGRESS=1` the container has
+no route off the host except through squid, and squid only forwards to the one
+provider host for that run — a poisoned repo payload has no exfil channel, and
+a cloud provider needs no manual hostname lookup (it is read from `baseUrl`).
+Requires the proxy env support of Node >= 22.16/24 (image ships 22.24).
 
 Credential isolation (F-02, decision-log D-04): the reviewer sees exactly one
 provider entry with `$REVIEW_API_KEY` interpolation, and a guard extension

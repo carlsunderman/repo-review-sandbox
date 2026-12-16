@@ -23,10 +23,11 @@
 ### M2 — Egress hardening (Phase 2)
 - ~~Reviewer-only models.json~~ Done 2026-12-15 (D-04: single-provider config,
   env-file key, `/repo` read guard).
-- Dedicated Docker network with an egress proxy allowlisting ONLY the LLM
-  endpoint host:port; `REVIEW_NETWORK` default flips to it.
-- Verify: review still works; `curl` from inside container to a non-allowlisted
-  host fails (manual check).
+- DONE 2026-12-15 (D-05): `--internal` network + squid allowlist proxy,
+  allowlist auto-derived from the provider baseUrl per run, opt-in
+  `REVIEW_EGRESS=1`. Verified: direct egress unreachable; sentinel allowlist
+  -> 403; allowlisted provider -> 200 + full review via proxy.
+- Later: flip default (REVIEW_EGRESS=1 baked into server when squid is up).
 
 ### M3 — Multi-agent integration (Phase 3)
 - Register server in pi (`~/.pi/agent/mcp.json`), Claude Code, Codex.
