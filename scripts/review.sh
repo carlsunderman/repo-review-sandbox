@@ -22,7 +22,8 @@ REVIEW_API_KEY="$(python3 "$SCRIPT_DIR/gen-provider-config.py" --config "$MODELS
 printf 'REVIEW_API_KEY=%s\n' "$REVIEW_API_KEY" > "$WORK/env"
 chmod 600 "$WORK/env"
 
-# Phase 2 egress allowlist (scripts/egress/up.sh must have been run).
+# Phase 2 egress allowlist (scripts/egress/up.sh must have been run). The
+# allow files live in $REVIEW_EGRESS_DIR and are owned by the egress helpers.
 TMPFS_SIZE=512m
 MEMORY=2g
 [ "$STAGE" = "build" ] && MEMORY=4g
@@ -30,38 +31,40 @@ MEMORY=2g
 EGRESS="${REVIEW_EGRESS:-0}"
 EGRESS_NETWORK="${REVIEW_EGRESS_NETWORK:-repo-review-egress}"
 SQUID_CONTAINER="${REVIEW_SQUID_CONTAINER:-repo-review-squid}"
-ALLOW_DIR="$SCRIPT_DIR/../docker/egress"
+CONTAINER_NAME="repo-review-cli-$$"
 PROXY_ARGS=(--network "$NETWORK")
+
+# L-01: strip ANSI escape sequences before tr removes ESC/control chars. The
+# tr octal range keeps tab (\011) and newline (\012) and drops the rest.
+sanitize_untrusted() {
+  sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' | LC_ALL=C tr -d '\000-\010\013\014\016-\037'
+}
+
 reset_egress() {
   if [ "$EGRESS" = "1" ]; then
-    printf 'invalid.\n' > "$ALLOW_DIR/allow-domains.txt"
-    printf '0.0.0.0/32\n' > "$ALLOW_DIR/allow-nets.txt"
-    docker exec "$SQUID_CONTAINER" squid -k reconfigure >/dev/null 2>&1 || true
+    if ! "$SCRIPT_DIR/egress/reset.sh"; then
+      echo "WARNING: egress reset failed; allowlist may still be widened" >&2
+    fi
   fi
 }
 # Single EXIT trap, installed BEFORE the allowlist is widened: a missed reset
 # leaves egress open (fail-open), so nothing may die between the widening and
-# this line. (EXIT traps do not stack - the old second trap replaced this
-# script's earlier cleanup-only trap and left a gap.)
-trap 'reset_egress; rm -rf "$WORK"' EXIT
+# this line. Only this run's container name is removed.
+trap 'reset_egress; docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+
 if [ "$EGRESS" = "1" ]; then
   HOST="$(cat "$WORK/host")"
-  EXTRA_DOMAINS=""
   if [ "$STAGE" = "build" ]; then
-    EXTRA_DOMAINS=$(printf '%s\n' ${REVIEW_BUILD_REGISTRIES:-registry.npmjs.org} | tr ',' '\n')
-  fi
-  if python3 -c "import ipaddress,sys; ipaddress.ip_address(sys.argv[1])" "$HOST" 2>/dev/null; then
-    PREFIX=32; case "$HOST" in *:*) PREFIX=128;; esac
-    printf '0.0.0.0/32\n%s/%s\n' "$HOST" "$PREFIX" > "$ALLOW_DIR/allow-nets.txt"
-    printf 'invalid.\n' > "$ALLOW_DIR/allow-domains.txt"
+    if ! "$SCRIPT_DIR/egress/apply.sh" --provider "$HOST" --registries "${REVIEW_BUILD_REGISTRIES:-registry.npmjs.org}"; then
+      echo "egress apply failed; aborting review" >&2
+      exit 1
+    fi
   else
-    printf 'invalid.\n%s\n' "$HOST" > "$ALLOW_DIR/allow-domains.txt"
-    printf '0.0.0.0/32\n' > "$ALLOW_DIR/allow-nets.txt"
+    if ! "$SCRIPT_DIR/egress/apply.sh" --provider "$HOST"; then
+      echo "egress apply failed; aborting review" >&2
+      exit 1
+    fi
   fi
-  if [ -n "$EXTRA_DOMAINS" ]; then
-    printf '%s\n' "$EXTRA_DOMAINS" >> "$ALLOW_DIR/allow-domains.txt"
-  fi
-  docker exec "$SQUID_CONTAINER" squid -k reconfigure >/dev/null
   PROXY_ARGS=(--network "$EGRESS_NETWORK"
     -e NODE_USE_ENV_PROXY=1
     -e "HTTP_PROXY=http://$SQUID_CONTAINER:3128"
@@ -71,12 +74,34 @@ fi
 
 GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null clone --depth 1 --no-hardlinks \
   --no-recurse-submodules -- "$REPO" "$WORK/repo"
+
+# H-02: deterministic Layer-1 verdict from the cloned tree. Printed before the
+# untrusted report so it is machine-checkable and independent of the LLM.
+if SCAN_JSON="$(node "$SCRIPT_DIR/decide/scan.mjs" "$WORK/repo" --iocs "$SCRIPT_DIR/decide/iocs.json" 2>/dev/null)"; then
+  printf '%s' "$SCAN_JSON" | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d));
+    process.stdin.on("end", () => {
+      try {
+        const r = JSON.parse(s);
+        process.stdout.write(`VERDICT: ${r.verdict} (${r.findings.length} findings)\n`);
+      } catch {
+        process.exit(1);
+      }
+    });
+  ' || echo "VERDICT: unavailable"
+else
+  echo "VERDICT: unavailable"
+fi
+
 PRE="$PREAMBLE_STATIC"; [ "$STAGE" = "build" ] && PRE="$PREAMBLE_BUILD"
 printf '%s\n\nRepository: %s\n\nRequest: %s\n' "$PRE" "$REPO" "$QUESTION" > "$WORK/question.txt"
 mkdir -p "$WORK/out"
 chmod 777 "$WORK/out"
 
-if ! timeout "${REVIEW_TIMEOUT:-900}" docker run --rm \
+if ! timeout --kill-after=10 "${REVIEW_TIMEOUT:-900}" docker run --rm \
+  --name "$CONTAINER_NAME" \
+  --label "repo-review-sandbox=1" \
   --memory "$MEMORY" --pids-limit 128 \
   --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
   --tmpfs "/tmp:rw,size=$TMPFS_SIZE" \
@@ -91,15 +116,23 @@ if ! timeout "${REVIEW_TIMEOUT:-900}" docker run --rm \
   -e "REVIEW_MODEL=$MODEL" \
   "$IMAGE"; then
   echo "sandbox run failed; container stderr:" >&2
-  tail -c 2000 "$WORK/out/stderr.log" >&2 2>/dev/null || true
+  if [ -L "$WORK/out/stderr.log" ]; then
+    echo "stderr.log: symlink, not shown" >&2
+  elif [ -f "$WORK/out/stderr.log" ]; then
+    echo "===== BEGIN UNTRUSTED (container output) =====" >&2
+    tail -c 65536 -- "$WORK/out/stderr.log" | sanitize_untrusted >&2
+    echo >&2
+    echo "===== END UNTRUSTED =====" >&2
+  fi
   exit 1
 fi
 
-echo "===== REPORT ====="
 # Do not follow a symlink planted at report.md by build-stage code (B-04).
 if [ -L "$WORK/out/report.md" ] || [ ! -f "$WORK/out/report.md" ]; then
   echo "report.md missing or not a regular file" >&2
   exit 1
 fi
-head -c 65536 "$WORK/out/report.md"
+echo "===== BEGIN UNTRUSTED (container output) ====="
+head -c 65536 -- "$WORK/out/report.md" | sanitize_untrusted
 echo
+echo "===== END UNTRUSTED ====="
