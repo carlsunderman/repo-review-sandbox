@@ -46,10 +46,13 @@ scripts/egress/up.sh
 # 3. Smoke test without MCP
 #    - Providers on localhost are unreachable from the container — point
 #      REVIEW_MODEL at a provider the container can reach (e.g. a LAN IP).
+#    - The provider named by REVIEW_MODEL must carry an `apiKey` in
+#      `~/.pi/agent/models.json`; OAuth-only providers (e.g. openrouter) fail
+#      with "provider '<name>' has no apiKey" before the container starts.
 #    - The CLI prints a VERDICT line, then the report framed between
 #      untrusted-data markers.
 scripts/make-fixture.sh
-REVIEW_EGRESS=1 REVIEW_MODEL="minimax/MiniMax-M4" \
+REVIEW_EGRESS=1 REVIEW_MODEL="Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4" \
   scripts/review.sh ./test-fixture "What does this project do? Any suspicious agent config?"
 # 4. Build the MCP server
 cd mcp && npm install && npm run build && cd ..

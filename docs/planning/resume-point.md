@@ -1,5 +1,20 @@
 # Resume Point
 
+## Incident round 2026-12-17: "review not working" = minimax quota exhausted
+- Symptom: every review failed with exit 1; container stderr carried
+  `429 rate_limit_error "Token Plan usage limit reached"` from
+  `minimax/MiniMax-M4`. Sandbox itself healthy: songe + swarmvault static
+  reviews passed sealed end-to-end earlier the same evening (VERDICT warn,
+  markers intact, ~4 min each); unit suites 24/25/72 green; tsc build green
+  (herdr workers V1/V2, evidence `.coord/evidence-V1.md`, `-V2.md`).
+- Fix: registered `REVIEW_MODEL` switched to
+  `Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4` (LAN 192.168.84.62:8081,
+  the D-11 provider). Verified CLI sealed review of songe green
+  (`.coord/logs/V4-review.log`). README quickstart updated + new note:
+  OAuth-only providers (openrouter) can't be extracted —
+  "provider '<name>' has no apiKey"; minimax quota needs plan renewal or
+  credits before switching back.
+
 ## Post-remediation incident round 2026-12-16 (commits 27b5554, 01f56dc)
 - First production use of sealed egress exposed: provider port 8081 missing
   from squid port seal (fixed, D-11), stale squid container silently reloading
