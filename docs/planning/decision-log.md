@@ -45,6 +45,11 @@
   with `provider/model` format on both paths — no more implicit default
   provider. The guard is a pi-extension runtime asset (@ts-nocheck, no
   imports) so it resolves without a node_modules tree in the container.
+- **Superseded in part by D-06 (2026-12-16):** the entrypoint no longer relies
+  on pi env interpolation — it substitutes the key into models.json itself
+  (JSON-safe deep replace) and `exec env -u REVIEW_API_KEY pi`, so
+  build-stage bash children never inherit the key. The key remains readable
+  in the container's models.json (accepted residual, see D-06).
 
 
 ## [D-06] Build-stage hardening round (t17b/t18b findings)

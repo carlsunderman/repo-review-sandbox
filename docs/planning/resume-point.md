@@ -72,10 +72,11 @@
   `AGENTS.md`; decisions D-07..D-10.
 
 ## Last Completed
+(archive — the `## RESUME HERE` block above is canonical)
 - 2026-12-14: Phase 1 scaffold — Dockerfile, entrypoint, MCP server
   (`mcp/server.ts`), build + smoke scripts, README, planning docs. Committed.
 - 2026-12-16: Round-4 review remediation, phases 1-2 (commits `5aa8b68`,
-  `a349178`, `d0a9d13`; T7/T8/T9 in the worktree) — H-01 guard confinement,
+  `a349178`, `d0a9d13`, `16b52bf`) — H-01 guard confinement,
   H-02 deterministic Layer-1 scanner + host-computed verdict,
   M-01/M-03 smudge-free extraction with budgets, M-02/L-02 capped regular-file
   reads, M-04 per-run container names / kill-after / shared deadline /
@@ -84,11 +85,11 @@
   framing + control-char stripping, L-04 provider field allowlist (server +
   py), L-06 e2e assertions, L-08 squid digest pin.
 ## Next
-- Nothing blocking. Ideas: flip REVIEW_EGRESS default to 1 once squid feels
-  stable (operator decision pending); per-repo review presets; GitHub-URL
-  clone auth for private repos (currently the host fetch may use host git
-  credentials — public URLs only in practice; see t18 round-1 note); optional
-  Jev layer; run the Docker e2e (`node mcp/test-e2e.mjs`) for static + build.
+(archive — see `## RESUME HERE` above for the current list)
+- Ideas backlog: flip REVIEW_EGRESS default to 1 (operator decision);
+  per-repo review presets; GitHub-URL clone auth for private repos (the host
+  fetch may use host git credentials — public URLs only in practice; see t18
+  round-1 note); optional Jev layer.
 ## Phase 4 review round + hardening 2026-12-16
 - t17b/t18b findings fixed (D-06): key scrubbed from env (`env -u`, verified
   ENVKEYCOUNT=0 via fake-pi), `REVIEW_ALLOW_BUILD` operator gate, guard
@@ -122,7 +123,8 @@
   hardened (`--`, no submodules, no cred prompts); report markers sanitized;
   container caps dropped + explicit uid; pi pinned @1.10.0 in image.
 ## System Health
-- GREEN 2026-12-16: unit suites — `docker/test/` 24/24,
+(archive — current numbers in `## RESUME HERE` and [[master-plan]])
+- GREEN 2026-12-16 (historical): unit suites — `docker/test/` 24/24,
   `scripts/decide/test/` 20/20, `scripts/lib/test/` 67/67
   (`node --test <dir>` on host Node 24.15.0). Docker e2e not re-run this round.
 - GREEN 2026-12-14: image builds (36s); poisoned-fixture smoke test passed —
@@ -155,7 +157,23 @@
   enough — `prepare.mjs` uses `--no-checkout` + plumbing so smudge filters
   never run either, D-09.)
 ## Open Risks
-- `REVIEW_PI_MODELS_FILE` may contain provider API keys; acceptable while
-  egress is open only to LAN/proxy, revisit with Phase 2. (Round 4: only the
-  selected provider is copied into the container, key via `--env-file`; in
-  build stage the key remains readable in the container models.json.)
+- Provider API key exposure (current state, 2026-12-18):
+  - Host side: `REVIEW_PI_MODELS_FILE` still points at the real
+    `~/.pi/agent/models.json` (all provider keys). A compromised *host* agent
+    reading that file is out of scope per [[master-plan]] Out of Scope
+    (host working-flow protection is tracked separately).
+  - Container side (Phase-2 revisit is DONE): only the selected provider is
+    extracted (single-provider config, L-04 field allowlist); the key travels
+    via `docker --env-file` (600, out of host `ps`); the entrypoint
+    substitutes it into models.json and `exec env -u REVIEW_API_KEY pi`, so
+    no process env copy exists (D-06, ENVKEYCOUNT=0 verified).
+  - Residual (accepted, D-06): in build stage, repo code runs as the same uid
+    and can read the key from `$HOME/.pi/agent/models.json` (tmpfs) and use
+    it against the allowlisted provider endpoint for the review's duration.
+    Bounded by the egress seal + review-lifetime lock; keep a low-limit key
+    for this tool.
+- Sealed egress remains opt-in in code (`REVIEW_EGRESS` default off);
+  registration sets `REVIEW_EGRESS=1`. Default flip = open operator decision.
+- `mcp/server.ts` has no unit tests (lock handshake, reset-on-throw, URL
+  rejection verified by strict tsc only); Docker e2e not re-run since
+  Round-4; lock contention never exercised against a live second process.
