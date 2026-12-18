@@ -205,6 +205,9 @@ mcp/server.ts               stdio MCP server exposing review_repo
 mcp/test-e2e.mjs            MCP-client e2e smoke check (Docker)
 docs/                       planning docs, decision log, reviews
 ```
+## License
+MIT — see [LICENSE](LICENSE).
+
 ## Known limitations
 - Sealed egress is opt-in: `REVIEW_EGRESS` defaults to off and the container
   stays on `REVIEW_NETWORK` (`bridge`) unless the operator sets
