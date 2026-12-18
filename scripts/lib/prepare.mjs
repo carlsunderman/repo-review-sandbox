@@ -13,6 +13,9 @@ export class BudgetError extends Error {
   }
 }
 
+/** Every ls-tree row (blob, symlink, gitlink) counts, checked before extraction. */
+export const MAX_ENTRIES = 50000;
+
 export function validateRepoPath(repoPath) {
   if (typeof repoPath !== "string" || repoPath.length === 0 || repoPath.includes("\0")) {
     throw new Error("invalid repo path");
@@ -44,6 +47,12 @@ export async function prepareRepo(source, destDir, opts = {}) {
     await cloneShallow(toCloneUrl(source), tmpclone);
     const commit = (await gitText(["rev-parse", "HEAD"], tmpclone)).trim();
     const entries = parseLsTree(await gitBuffer(["ls-tree", "-r", "-z", "HEAD"], tmpclone));
+    if (entries.length > MAX_ENTRIES) {
+      throw new BudgetError(`maxEntries exceeded (${MAX_ENTRIES})`);
+    }
+    if (entries.length > maxFiles) {
+      throw new BudgetError(`maxFiles exceeded (${maxFiles})`);
+    }
     const skipped = [];
     let files = 0;
     let bytes = 0;
@@ -112,6 +121,12 @@ async function cloneShallow(url, tmpclone) {
   }
 }
 
+function redactUserinfo(text) {
+  return text
+    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/?#\s@]+@/g, "$1***@")
+    .replace(/[^\s/:@]+:[^\s/@]*@/g, "***@");
+}
+
 function isFileProtocolDenied(err) {
   return /protocol 'file'|transport 'file'|file' is not allowed/i.test(String(err && err.message));
 }
@@ -134,7 +149,8 @@ function gitBuffer(args, cwd) {
     child.on("error", reject);
     child.on("close", (code) => {
       if (code !== 0) {
-        reject(new Error(`git ${args.join(" ")} failed: ${Buffer.concat(err).toString("utf8").trim()}`));
+        const detail = Buffer.concat(err).toString("utf8").trim();
+        reject(new Error(redactUserinfo(`git ${args.join(" ")} failed: ${detail}`)));
         return;
       }
       resolvePromise(Buffer.concat(out));

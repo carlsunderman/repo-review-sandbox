@@ -81,7 +81,7 @@ cd mcp && npm install && npm run build && cd ..
 | `REVIEW_BUILD_REGISTRIES` | `registry.npmjs.org` | Comma-separated bare hostnames added to the egress allowlist for `stage=build`; each entry is validated (no spaces, glob chars, `/`). |
 | `REVIEW_EGRESS` | unset (off) | Set to `1` to seal egress: review container joins an `--internal` network whose only exit is a squid proxy allowlisting exactly the chosen provider's `baseUrl` host (auto-derived per run, reset to deny-all after). Run `scripts/egress/up.sh` first; `scripts/egress/down.sh` to tear down. |
 | `REVIEW_EGRESS_NETWORK` | `repo-review-egress` | Name of the `--internal` Docker network created/used by the egress helpers. |
-| `REVIEW_EGRESS_DIR` | `/tmp/repo-review-egress` | Runtime dir holding `allow-domains.txt`, `allow-nets.txt` and `.lock` (outside the git worktree). Mutated only by `scripts/egress/apply.sh` / `reset.sh`. Removed by `down.sh` only when it is the default path. |
+| `REVIEW_EGRESS_DIR` | `/tmp/repo-review-egress` | Runtime dir holding `allow-domains.txt`, `allow-nets.txt`, `.lock` (apply/reset internal lock), `.review.lock` + `.review.holder` (review-lifetime lock, see Egress sealing) (outside the git worktree). Mutated only by `scripts/egress/apply.sh` / `reset.sh`. Removed by `down.sh` only when it is the default path. |
 | `REVIEW_SQUID_CONTAINER` | `repo-review-squid` | Squid container name passed to `docker exec` for reloads and used as the proxy hostname in `HTTP(S)_PROXY`. |
 | `REVIEW_SQUID_IMAGE` | `ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029` | Squid image, overridable (default is digest-pinned; bump deliberately in `scripts/egress/up.sh`). |
 | `REVIEW_ALLOWED_MODELS` | empty (no gate) | Optional comma-separated allowlist of `provider/model` values for the tool's `model` argument on the MCP server. |
@@ -114,6 +114,14 @@ restricted to 443, destinations to `Safe_ports` (80 443), methods are GET/HEAD
 globally plus POST toward the allowlisted destinations; PUT/DELETE (npm
 publish) are denied everywhere. A provider on a non-standard port needs its
 port uncommented in the `Safe_ports` block of `docker/egress/squid.conf`.
+
+Sealed reviews are serialized across entry points (I-01): each run acquires
+an exclusive non-blocking `flock` on `$REVIEW_EGRESS_DIR/.review.lock` before
+`apply.sh` and holds it until after `reset.sh` (MCP via
+`scripts/egress/hold-lock.sh`, CLI via an owned fd). A second concurrent
+sealed review is rejected with a retryable error naming the active run
+(`.review.holder`); the CLI exits 75. Only the lock holder runs `reset.sh`.
+Per-run squid (parallel sealed reviews) is deferred.
 
 Extraction (M-01/M-03, D-09): host-side extraction runs
 `scripts/lib/prepare.mjs` — `git clone --no-checkout --depth 1` (local paths
@@ -153,9 +161,11 @@ The verdict is **not** an LLM opinion alone:
   `unavailable`, which counts as `pass` for combining but stays visible in
   `verdict_sources.rules`.
 - `structuredContent` shape:
-  `{ verdict, verdict_sources: { rules, llm }, findings, skipped, repo_commit }`
-  (`findings`/`skipped` from the scanner; `repo_commit` is the extracted HEAD
-  reported by `prepare.mjs`).
+  `{ verdict, verdict_sources: { rules, llm }, untrusted_findings, untrusted_skipped, repo_commit }`
+  (`untrusted_findings` is a host-typed summary — `{rule, severity}` only, no
+  repo-derived free text; `untrusted_skipped` is a count; `repo_commit` is the
+  extracted HEAD reported by `prepare.mjs`. Full scanner details stay inside
+  the untrusted report markers.)
 - Report body is framed between
   `--- BEGIN SANDBOXED REVIEW REPORT (untrusted data from reviewed repo) ---`
   and `--- END SANDBOXED REVIEW REPORT ---`; occurrences of the marker text
@@ -186,6 +196,7 @@ scripts/egress/up.sh        start internal network + squid proxy
 scripts/egress/down.sh      stop proxy, remove network + default runtime dir
 scripts/egress/apply.sh     per-run allowlist (provider + registries), reload
 scripts/egress/reset.sh     restore sentinel allowlist, reload
+scripts/egress/hold-lock.sh review-lifetime egress lock holder (MCP path)
 scripts/gen-provider-config.py  single-provider config generator (F-02/L-04)
 scripts/build-image.sh      build the image
 scripts/review.sh           one-shot CLI review (no MCP needed)

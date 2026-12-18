@@ -103,6 +103,9 @@ a persistent plan, manage TODO lists, and track issues to resolution.
   rules.json / iocs.json
 - scripts/egress/{up,down,apply,reset}.sh – egress proxy lifecycle and
   allowlist helpers (runtime dir + flock)
+- scripts/egress/hold-lock.sh – review-lifetime egress lock holder
+  (`.review.lock`, `.review.holder`); sealed reviews are serialized
+  across entry points, contention is a retryable error
 - scripts/build-image.sh – image build
 
 ### Directory Roles

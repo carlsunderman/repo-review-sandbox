@@ -30,7 +30,27 @@
   interleaved writes, not cross-run resets). Run one review at a time across
   CLI+MCP until per-run squid lands.
 ## RESUME HERE
-- **Last completed:** Round-4 review remediation, phases 1-2 — commits
+- **Last completed (2026-12-18):** T21 remediation round — all 5 Majors + 3
+  Minors from `docs/reviews/t20-current.md` fixed (reset-on-throw in
+  `mcp/server.ts`, sentinel-restore-first in `reset.sh`, repo-URL userinfo
+  rejection in both entry points, untrusted-text removal from
+  `structuredContent` — now `untrusted_findings`/`untrusted_skipped` — trap
+  ordering, async egress exec, prepare budget ordering), plus I-01 option (b):
+  review-lifetime egress lock (`scripts/egress/hold-lock.sh` + CLI fd 8;
+  contention = retryable error, CLI exit 75). Verified: 128/128 unit tests
+  (24 docker / 25 decide / 79 lib), strict tsc green. Five-agent herdr status
+  review: `.coord/evidence-STATUS-{Z,14,X,Y,11}.md`.
+- **Next:** (1) `mcp/server.ts` still has no unit tests — the lock handshake,
+  reset-on-throw ordering, and URL rejection are tsc-verified only; (2) Docker
+  e2e (`node mcp/test-e2e.mjs` static + build) not re-run since Round-4; run
+  before the next production sealed review; (3) lock contention path never
+  tested against a live second process; (4) `REVIEW_EGRESS` default flip still
+  an operator decision; (5) optional Jev layer, per-run squid deferred.
+- **Known divergences/residuals:** MCP rejects any URL userinfo (incl.
+  `ssh://git@host`), CLI allows non-secret `ssh://git@`; stale squid keeps its
+  in-memory ACL after file-only restore (reset exits non-zero, fix is
+  down.sh/up.sh); `MAX_ENTRIES=50000` in prepare.mjs is a second implicit cap.
+- **Prior round (Round-4, 2026-12-16):** commits
   `5aa8b68` (T1-T3: H-01 guard rewrite, H-02 Layer-1 scanner, M-06 squid ACLs
   + shared host classifier), `a349178` (T4/T5: smudge-free extraction, egress
   runtime dir + flock helpers, CLI hardening), `d0a9d13` (T6: server verdict
@@ -44,9 +64,9 @@
   (still opt-in: default `0`/`bridge`, `stage=build` already requires it);
   (3) Docker e2e smoke (`node mcp/test-e2e.mjs` static + build) has not been
   run this round — needs Docker + built `mcp/dist/` + image.
-- **System health 2026-12-16:** `node --test docker/test/` 24/24 pass,
-  `node --test scripts/decide/test/` 20/20 pass,
-  `node --test scripts/lib/test/` 67/67 pass (host Node 24.15.0).
+- **System health 2026-12-18:** `node --test docker/test/` 24/24,
+  `node --test scripts/decide/test/` 25/25, `node --test scripts/lib/test/`
+  79/79 pass (host Node 24.15.0); strict tsc green.
 - **Key context:** README §Configuration is the env-var source of truth;
   egress helper contract in `.coord/evidence-T5.md`; security invariants in
   `AGENTS.md`; decisions D-07..D-10.

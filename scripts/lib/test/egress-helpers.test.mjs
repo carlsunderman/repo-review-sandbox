@@ -199,21 +199,35 @@ test("apply fails fast when the squid container is not running", () => {
   assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
 });
 
-test("reset fails with a stale squid mount and leaves allow files untouched", () => {
+test("reset restores sentinels with a stale squid mount and skips the reload", () => {
   const sb = makeSandbox();
   writeFileSync(
     join(sb.runtime, "allow-domains.txt"),
     `${sentinelDomains}old.example\n`,
   );
+  writeFileSync(join(sb.runtime, "allow-nets.txt"), `${sentinelNets}10.0.0.5/32\n`);
   const r = runScript(RESET, [], sb, {
     DOCKER_MOUNTS: "/elsewhere/docker/egress/allow-domains.txt",
   });
   assert.notEqual(r.status, 0);
   assert.ok(r.stderr.includes("scripts/egress/down.sh && scripts/egress/up.sh"));
-  assert.equal(
-    readFileSync(join(sb.runtime, "allow-domains.txt"), "utf8"),
+  assert.equal(readFileSync(join(sb.runtime, "allow-domains.txt"), "utf8"), sentinelDomains);
+  assert.equal(readFileSync(join(sb.runtime, "allow-nets.txt"), "utf8"), sentinelNets);
+  assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
+});
+
+test("reset restores sentinels when the squid container is missing", () => {
+  const sb = makeSandbox();
+  writeFileSync(
+    join(sb.runtime, "allow-domains.txt"),
     `${sentinelDomains}old.example\n`,
   );
+  writeFileSync(join(sb.runtime, "allow-nets.txt"), `${sentinelNets}10.0.0.5/32\n`);
+  const r = runScript(RESET, [], sb, { DOCKER_INSPECT_EXIT: "1" });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes("scripts/egress/up.sh"));
+  assert.equal(readFileSync(join(sb.runtime, "allow-domains.txt"), "utf8"), sentinelDomains);
+  assert.equal(readFileSync(join(sb.runtime, "allow-nets.txt"), "utf8"), sentinelNets);
   assert.ok(!readFileSync(sb.log, "utf8").includes("squid -k"));
 });
 

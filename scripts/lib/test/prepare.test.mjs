@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -132,6 +133,56 @@ test("symlink is recorded in skipped", async () => {
       target: "raw-target",
     });
   });
+});
+
+test("symlink entries count toward maxFiles before extraction", async () => {
+  await withRepo(async (src, dest) => {
+    git(src, ["init"]);
+    symlinkSync("a", join(src, "link-a"));
+    symlinkSync("b", join(src, "link-b"));
+    git(src, ["add", "link-a", "link-b"]);
+    git(src, ["commit", "-m", "links"]);
+    await assert.rejects(prepareRepo(src, dest, { maxFiles: 1 }), BudgetError);
+    assert.equal(existsSync(join(dest, "link-a")), false);
+    assert.equal(existsSync(join(dest, "link-b")), false);
+  });
+});
+
+test("prepareRepo redacts userinfo from git errors", async () => {
+  await withRepo(async (_src, dest) => {
+    const secret = "s3cret-token";
+    await assert.rejects(
+      prepareRepo(`file://user:${secret}@/no/such/repo.git`, dest),
+      (err) => {
+        assert.ok(err instanceof Error);
+        assert.equal(String(err.message).includes(secret), false);
+        assert.equal(String(err.message).includes(`user:${secret}`), false);
+        return true;
+      },
+    );
+  });
+});
+
+test("review.sh rejects a credential URL without echoing it", () => {
+  const review = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "review.sh");
+  const secret = "s3cret-token";
+  const res = spawnSync(
+    review,
+    [`https://user:${secret}@example.com/r.git`, "q"],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(res.status, 0);
+  assert.equal(`${res.stdout}${res.stderr}`.includes(secret), false);
+  assert.match(res.stderr, /credentials in URL are not allowed/);
+});
+
+test("review.sh installs the EXIT trap before writing the API key", () => {
+  const review = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "review.sh");
+  const text = readFileSync(review, "utf8");
+  const mktemp = text.indexOf("mktemp -d");
+  const trap = text.indexOf("trap ");
+  const envWrite = text.indexOf('> "$WORK/env"');
+  assert.ok(mktemp !== -1 && trap > mktemp && envWrite > trap);
 });
 
 test("maxFiles throws BudgetError", async () => {

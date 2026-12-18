@@ -6,12 +6,14 @@
   Docker container, neutralizing AI Hulud-class credential-stealing payloads
   delivered via repo-supplied agent config (`.claude/`, `.vscode/`,
   `.mcp.json`, `AGENTS.md`).
-- **Current Status:** Round-4 review remediation implemented 2026-12-16
-  (phases 1-2: commits `5aa8b68`, `a349178`, `d0a9d13`; T7/T8 in worktree,
-  docs at T9). See [[resume-point]].
-- **System Health:** GREEN 2026-12-16 — unit suites pass: `docker/test/`
-  24/24, `scripts/decide/test/` 20/20, `scripts/lib/test/` 67/67; Docker e2e
-  (`mcp/test-e2e.mjs`) not re-run this round.
+- **Current Status:** T21 review remediation 2026-12-18 (docs/reviews/
+  t20-current.md: 5 Majors + 3 Minors; I-01 egress review-lifetime lock —
+  overlapping sealed reviews rejected). Round-4 remediation landed 2026-12-16
+  (`5aa8b68`, `a349178`, `d0a9d13`, `16b52bf`). See [[resume-point]].
+- **System Health:** GREEN 2026-12-18 — unit suites pass: `docker/test/`
+  24/24, `scripts/decide/test/` 25/25, `scripts/lib/test/` 79/79; strict tsc
+  build green. Docker e2e (`mcp/test-e2e.mjs`) still not re-run; `mcp/
+  server.ts` has no unit tests (deferred).
 
 ## Milestones
 
