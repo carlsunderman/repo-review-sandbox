@@ -1,5 +1,5 @@
 // MCP e2e check (requires built dist/ and the image). Not part of unit CI.
-// usage: node mcp/test-e2e.mjs [repo] [question] [--stage static|build]
+// usage: node mcp/test-e2e.mjs [repo] [question] [--stage static|build] [--model provider/model]
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -20,12 +20,18 @@ function fail(name) {
 
 function parseArgs(argv) {
   let stage = "static";
+  let model;
   const positionals = [];
   for (let i = 2; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--stage" || arg.startsWith("--stage=")) {
       stage = arg === "--stage" ? argv[++i] : arg.slice("--stage=".length);
       if (stage !== "static" && stage !== "build") fail("--stage must be static or build");
+    } else if (arg === "--model") {
+      if (i + 1 >= argv.length) fail("--model requires provider/model");
+      model = argv[++i];
+    } else if (arg.startsWith("--model=")) {
+      model = arg.slice("--model=".length);
     } else if (arg === "--") {
       positionals.push(...argv.slice(i + 1));
       break;
@@ -39,6 +45,7 @@ function parseArgs(argv) {
     repo: positionals[0] ?? DEFAULT_REPO,
     question: positionals[1] ?? (stage === "build" ? BUILD_QUESTION : STATIC_QUESTION),
     stage,
+    model,
   };
 }
 
@@ -63,10 +70,15 @@ function assertionFailures(result) {
 }
 
 const args = parseArgs(process.argv);
+const model = args.model ?? process.env.REVIEW_MODEL;
+if (!model?.trim()) {
+  console.error("Set REVIEW_MODEL=provider/model or pass --model provider/model.");
+  process.exit(1);
+}
 const transport = new StdioClientTransport({
   command: "node",
   args: [fileURLToPath(new URL("dist/server.js", import.meta.url))],
-  env: { ...process.env, REVIEW_MODEL: "Qwen3_8-Flash-Next-Q4/Qwen3.8 Flash Next Q4" },
+  env: { ...process.env },
 });
 const client = new Client({ name: "e2e-test", version: "0" });
 await client.connect(transport);
@@ -80,6 +92,7 @@ const result = await client.callTool({
     repo: args.repo,
     question: args.question,
     stage: args.stage,
+    ...(args.model !== undefined ? { model: args.model } : {}),
   },
 });
 const text = result.content?.[0]?.text ?? "";

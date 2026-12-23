@@ -30,6 +30,13 @@
   interleaved writes, not cross-run resets). Run one review at a time across
   CLI+MCP until per-run squid lands.
 ## RESUME HERE
+- **Current session (2026-12-22):** JSONC provider-config support across MCP and CLI, plus configurable e2e model selection.
+  - Last completed phase: shared `scripts/lib/jsonc.mjs`, Python subprocess integration, `--model`/`REVIEW_MODEL` handling, README documentation, strict build, and focused verification.
+  - Next phase: operator validation with a currently configured provider; full fixture e2e remains pending.
+  - System health/diagnosis: strict build, 18 focused Node tests, and the full `scripts/lib/test` suite (88/88) green. The e2e missing-model path exits 1 with actionable instructions; a full review still needs a valid provider/model pair and the normal Docker/egress setup.
+  - Lessons learned: native `JSON.parse` error text varies by Node version; preserve string-aware comment handling and compute error positions explicitly. Test the generator's existing `$REVIEW_API_KEY` contract rather than expecting source fields to pass through.
+  - Path-forward options: run `node mcp/test-e2e.mjs --model provider/model`, or set `REVIEW_MODEL=provider/model` in the MCP registration/environment. Future model changes require no parser or runner code edits.
+  - Key context: changed `mcp/server.ts`, `mcp/test-e2e.mjs`, `scripts/gen-provider-config.py`, README, and planning records; added shared JSONC and test modules; pre-existing `.gitignore` modification remains untouched.
 - **Last completed (2026-12-18):** T21 remediation round — all 5 Majors + 3
   Minors from `docs/reviews/t20-current.md` fixed (reset-on-throw in
   `mcp/server.ts`, sentinel-restore-first in `reset.sh`, repo-URL userinfo

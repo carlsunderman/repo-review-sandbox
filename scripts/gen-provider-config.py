@@ -15,7 +15,9 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import urlparse
 
 SECRET_NAME = re.compile(r"auth|token|key|secret", re.I)
@@ -87,6 +89,32 @@ def slim_entry(entry: dict[str, object]) -> dict[str, object]:
     return copied
 
 
+JSONC_SCRIPT = Path(__file__).resolve().parent / "lib" / "jsonc.mjs"
+
+
+def load_provider_config(config_path: str) -> dict[str, object]:
+    try:
+        result = subprocess.run(
+            ["node", str(JSONC_SCRIPT), config_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or "").strip() or str(error)
+        sys.exit(f"could not parse provider config {config_path}: {detail}")
+    except OSError as error:
+        sys.exit(f"could not run JSONC parser for {config_path}: {error}")
+
+    try:
+        config = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        sys.exit(f"could not parse provider config {config_path}: {error}")
+    if not isinstance(config, dict):
+        sys.exit(f"provider config {config_path} must contain a JSON object")
+    return config
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True, help="source pi models.json")
@@ -100,8 +128,10 @@ def main() -> None:
         sys.exit(f"--spec must be provider/model, got: {a.spec}")
     provider = a.spec[:slash]
 
-    with open(a.config, encoding="utf-8") as f:
-        providers = json.load(f).get("providers", {})
+    config = load_provider_config(a.config)
+    providers = config.get("providers", {})
+    if not isinstance(providers, dict):
+        sys.exit(f"provider config {a.config} field 'providers' must be an object")
     entry = providers.get(provider)
     if entry is None:
         sys.exit(f"provider {provider!r} not in {a.config}; available: {', '.join(providers)}")

@@ -41,3 +41,19 @@
   userinfo via `new URL` (so `ssh://git@host/...` is rejected too), while the
   CLI deliberately allows non-secret `ssh://git@` / `git@host:` forms and
   rejects only `user:password` and http(s) userinfo.
+- **[I-07] MCP provider-config JSONC parse failure (2026-12-22) — RESOLVED:**
+  - Retry Count: 3/3
+  - Failed Attempts:
+    1. Strict `JSON.parse()` rejected `~/.pi/agent/models.json` at line 305 (`} //,`) and 22 full-line comments before clone/container execution.
+    2. The first JSONC error formatter relied on native error text; Node 24 emitted a content snippet without line/column, so the malformed-input regression failed. Replaced it with computed position formatting.
+    3. A leading-comma regression showed that `{,}` was accepted as `{}`; restricted trailing-comma removal to commas following a value.
+  - New Hypothesis: none; root cause confirmed by the exact fixture reproduction and redacted config inspection.
+  - Resolution: added string-aware `mcp/jsonc.ts`, wired only `mcp/server.ts` provider-config parsing, and added nine regression tests. No new dependency.
+  - Verification: strict `npm run build` passed; `node --test mcp/test/jsonc.test.mjs` passed 9/9. `node mcp/test-e2e.mjs` passed JSON parsing but stopped on the unrelated hardcoded `Qwen3_8-Flash-Next-Q4` provider, which is absent from the current config.
+- **[I-08] JSONC CLI parity and stale e2e model (2026-12-22) — RESOLVED:**
+  - Retry Count: 1/3
+  - Failed Attempts:
+    1. The initial synthetic CLI test expected the generator to copy `apiKey` and `model`; the existing `slim_entry` contract intentionally rewrites `apiKey` to `$REVIEW_API_KEY` and allowlists only selected fields. The test expectation was corrected; no product defect remained.
+  - New Hypothesis: a shared dependency-free Node JSONC module plus explicit e2e model selection removes the CLI parse failure and the hardcoded-provider dependency.
+  - Resolution: added `scripts/lib/jsonc.mjs`, subprocess integration in `scripts/gen-provider-config.py`, `--model`/`REVIEW_MODEL` handling in `mcp/test-e2e.mjs`, conformance and CLI tests, and README documentation.
+  - Verification: strict `npm run build` passed; 18 focused Node tests passed; the full `scripts/lib/test` suite passed 88/88; the no-model e2e check exited 1 with the expected actionable message. Full fixture e2e remains pending a currently configured provider.

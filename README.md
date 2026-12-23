@@ -89,6 +89,11 @@ cd mcp && npm install && npm run build && cd ..
 | `REVIEW_MAX_BYTES` | `524288000` | Extraction budget (bytes) for `scripts/lib/prepare.mjs`; exceeded on both entry points -> refused (exit 3 / tool error naming the budget). |
 | `REVIEW_MAX_FILES` | `50000` | Extraction budget (file count) for `scripts/lib/prepare.mjs`. |
 
+`REVIEW_PI_MODELS_FILE` accepts JSONC, including `//` and `/* */` comments
+and trailing commas. The MCP e2e smoke test (`node mcp/test-e2e.mjs`) selects
+its reviewer with `--model provider/model` or `REVIEW_MODEL`; it exits with an
+actionable error when neither is set.
+
 Build stage (`stage: "build"`, requires operator `REVIEW_ALLOW_BUILD=1` and
 `REVIEW_EGRESS=1` on the server): bash + writable `/tmp/work`, repo
 scripts/tests actually run — controlled detonation. The provider key is

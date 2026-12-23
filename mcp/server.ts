@@ -14,6 +14,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
+import { parseJsonc } from "./jsonc.js";
+
 const run = promisify(execFile);
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -538,7 +540,7 @@ server.registerTool(
         let slim: { config: string; apiKey: string; host: string };
         try {
           slim = buildSlimProviderConfig(
-            JSON.parse(await readFile(MODES_FILE, "utf8")) as { providers?: Record<string, ProviderEntry> },
+            parseJsonc(await readFile(MODES_FILE, "utf8"), MODES_FILE) as { providers?: Record<string, ProviderEntry> },
             modelSpec.slice(0, slash),
           );
         } catch (err) {
